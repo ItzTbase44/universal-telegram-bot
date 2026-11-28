@@ -31,6 +31,26 @@ export interface ModerationAuditEntry {
   reason?: string;
 }
 
+export interface SpamEventRecord {
+  chatId: number;
+  userId: number;
+  updateId: number;
+  messageId: number;
+  rule: string;
+  mode: string;
+  action: string;
+  score: number;
+  messageLength: number;
+  messageHash: string;
+  detail: string;
+  rules: string[];
+}
+
+/** Append-only anti-spam detections. Never receives message text. */
+export interface SpamEventSink {
+  record: (entry: SpamEventRecord) => Promise<void>;
+}
+
 export type ModerationAuditSink = (entry: ModerationAuditEntry) => Promise<void>;
 
 export interface BotDeps {
@@ -46,6 +66,8 @@ export interface BotDeps {
   warnings: WarningRepository;
   /** Durable moderation/config audit trail. Never receives secrets or message text. */
   moderationAudit: ModerationAuditSink;
+  /** Anti-spam detection log. */
+  spamEvents: SpamEventSink;
 }
 
 export interface FeatureModule {

@@ -1,5 +1,6 @@
 import type { FeatureModule } from "../types";
 import { aiFeature } from "./ai";
+import { antispamFeature } from "./antispam";
 import { automationFeature } from "./automation";
 import { broadcastFeature } from "./broadcast";
 import { channelsFeature } from "./channels";
@@ -12,6 +13,7 @@ import { securityFeature } from "./security";
 /** Every capability the project promises, with the phase that delivers it. */
 export const FEATURES: FeatureModule[] = [
   groupsFeature,
+  antispamFeature,
   channelsFeature,
   forwardingFeature,
   automationFeature,

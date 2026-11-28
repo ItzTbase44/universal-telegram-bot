@@ -21,6 +21,7 @@ const DESCRIPTIONS: Record<string, string> = {
   warn: "Warn a member (admin)",
   warnings: "Show a member's warnings (admin)",
   unwarn: "Remove a member's latest warning (admin)",
+  antispam: "Anti-spam mode and thresholds (admin)",
   register: "Register this group (owner)",
   unregister: "Unregister this group (owner)",
   panel: "Open the control center",

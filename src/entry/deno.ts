@@ -38,6 +38,7 @@ const deps: BotDeps = {
   groups: null as unknown as GroupRepository,
   auditLog: null as unknown as AuditRepository,
   warnings: null as unknown as WarningRepository,
+  spamEvents: { record: async () => {} },
   moderationAudit: async () => undefined,
 };
 
@@ -50,6 +51,31 @@ function bindRequestEntities(request: Request): void {
   deps.warnings = new WarningRepository(
     entities.TelegramWarning as unknown as WarningStoreClient,
   );
+  deps.spamEvents = {
+    record: async (entry) => {
+      try {
+        await entities.TelegramSpamEvent.create({
+          chat_id: entry.chatId,
+          user_id: entry.userId,
+          update_id: entry.updateId,
+          message_id: entry.messageId,
+          rule: entry.rule,
+          mode: entry.mode,
+          action: entry.action,
+          score: entry.score,
+          message_length: entry.messageLength,
+          message_hash: entry.messageHash,
+          at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString(),
+        });
+      } catch (error) {
+        deps.log.warn("spam event write failed", {
+          rule: entry.rule,
+          error: String(error).slice(0, 120),
+        });
+      }
+    },
+  };
   deps.moderationAudit = async (entry) => {
     try {
       await entities.TelegramModerationAudit.create({

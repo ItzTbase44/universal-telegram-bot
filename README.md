@@ -99,6 +99,12 @@ inventory test fails if a menu entry, handler or callback route disagree.
 The 21 fake group commands and 9 fake default commands found in the Telegram menu were
 cleared from every scope. Full reference: `docs/COMMANDS.md`.
 
+## Build status
+
+Production is **build 0.4.0** (commit `b2a84e8`, source hash `f7a1860c21c1cb7c`),
+tagged `v0.4.0` as the rollback point. The `main` branch is being built out toward
+1.0.0 and is **not deployed**. Source ahead of production is normal during this build.
+
 ## Warning system (build 0.4.0)
 
 Event-sourced: one row per violation, and the count is derived at read time from

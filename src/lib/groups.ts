@@ -22,6 +22,16 @@ export interface GroupConfig {
   dryRun: boolean;
   enforcementEnabled: boolean;
   antispamEnabled: boolean;
+  antispamMode: "off" | "dry" | "active";
+  floodWindowSeconds: number;
+  floodMaxMessages: number;
+  duplicateWindowSeconds: number;
+  duplicateMaxRepeats: number;
+  maxMentions: number;
+  maxEmojis: number;
+  maxPunctuationRun: number;
+  maxChars: number;
+  newMemberGraceSeconds: number;
   antilinkEnabled: boolean;
   welcomeEnabled: boolean;
   welcomeText: string;
@@ -49,7 +59,24 @@ export interface GroupStoreClient {
 
 export const DISPLAY_TTL_MS = 60_000;
 export const ENFORCE_TTL_MS = 15_000;
+/**
+ * Detection configuration is allowed a longer cache because a stale read can only
+ * cause a missed or late detection, never an action. Every destructive path still
+ * uses getGroupForAction, which always re-reads.
+ */
+export const DETECT_TTL_MS = 300_000;
 const MAX_CACHE_ENTRIES = 200;
+
+function num(value: unknown, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/** Unrecognised modes become "off": a bad value can never enable detection. */
+function parseMode(value: unknown): "off" | "dry" | "active" {
+  const raw = String(value ?? "").trim().toLowerCase();
+  return raw === "dry" || raw === "active" ? raw : "off";
+}
 
 export const DEFAULT_WARN_EXPIRY_DAYS = 30;
 export const DEFAULT_WARN_LIMIT = 3;
@@ -93,6 +120,16 @@ export function toGroupConfig(record: Record<string, unknown>): GroupConfig {
     dryRun: record.dry_run !== false,
     enforcementEnabled: record.enforcement_enabled === true,
     antispamEnabled: record.antispam_enabled === true,
+    antispamMode: parseMode(record.antispam_mode),
+    floodWindowSeconds: num(record.flood_window_seconds, 10),
+    floodMaxMessages: num(record.flood_max_messages, 8),
+    duplicateWindowSeconds: num(record.duplicate_window_seconds, 60),
+    duplicateMaxRepeats: num(record.duplicate_max_repeats, 3),
+    maxMentions: num(record.max_mentions, 5),
+    maxEmojis: num(record.max_emojis, 12),
+    maxPunctuationRun: num(record.max_punctuation_run, 10),
+    maxChars: num(record.max_chars, 4000),
+    newMemberGraceSeconds: num(record.new_member_grace_seconds, 300),
     antilinkEnabled: record.antilink_enabled === true,
     welcomeEnabled: record.welcome_enabled === true,
     welcomeText: String(record.welcome_text ?? ""),
@@ -185,8 +222,11 @@ export class GroupRepository {
    * Cached read. `tier` decides how old an entry may be before it is refetched.
    * A failed refetch returns null rather than the stale value.
    */
-  async getGroup(chatId: number, tier: "display" | "enforce" = "display"): Promise<GroupConfig | null> {
-    const ttl = tier === "enforce" ? ENFORCE_TTL_MS : DISPLAY_TTL_MS;
+  async getGroup(
+    chatId: number,
+    tier: "display" | "enforce" | "detect" = "display",
+  ): Promise<GroupConfig | null> {
+    const ttl = tier === "enforce" ? ENFORCE_TTL_MS : tier === "detect" ? DETECT_TTL_MS : DISPLAY_TTL_MS;
     const now = Date.now();
     const entry = cache.get(chatId);
     if (entry && now - entry.fetchedAt <= ttl) return entry.group;
@@ -273,6 +313,33 @@ export class GroupRepository {
   }
 
   /** Unregister disables everything and invalidates the local cache entry. */
+  /** Single-record update, so this never touches the shared bulk quota. */
+  async setAntispamMode(
+    chatId: number,
+    mode: "off" | "dry" | "active",
+    actorId: number,
+  ): Promise<GroupConfig | null> {
+    const current = await this.fetchGroup(chatId);
+    if (!current) return null;
+    const updatedAt = new Date().toISOString();
+    await this.client.update(current.id, {
+      antispam_mode: mode,
+      antispam_enabled: mode !== "off",
+      config_version: current.configVersion + 1,
+      updated_by: actorId,
+      updated_at: updatedAt,
+    });
+    const next: GroupConfig = {
+      ...current,
+      antispamMode: mode,
+      antispamEnabled: mode !== "off",
+      configVersion: current.configVersion + 1,
+      updatedAt,
+    };
+    cacheSet(chatId, next, Date.now());
+    return next;
+  }
+
   async unregisterGroup(chatId: number, actorId: number): Promise<boolean> {
     const existing = await this.fetchGroup(chatId);
     invalidateGroupCache(chatId);

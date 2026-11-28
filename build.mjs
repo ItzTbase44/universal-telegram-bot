@@ -1,16 +1,14 @@
-// Bundles the modular TypeScript source into the single file Base44 deploys.
+// Bundles the modular TypeScript source into the single files Base44 deploys.
 // Base44 backend functions are single-file and cannot import local modules,
-// so the repo keeps the readable structure and this script produces the artifact.
+// so the repo keeps the readable structure and this script produces the artifacts.
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
-import { readdir } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 
 const GRAMMY_SPECIFIER = "npm:grammy@1.48.0/web";
-const OUTFILE = "dist/telegramWebhook.js";
 
-// Provenance: a deterministic hash of the source tree that produced this artifact.
+// Provenance: a deterministic hash of the source tree that produced these artifacts.
 // The deployed function reports it, so "deployed equals committed source" is checkable.
 async function walk(dir) {
   const found = [];
@@ -29,39 +27,51 @@ for (const file of [...(await walk("src")).sort(), "build.mjs"]) {
 }
 const SOURCE_HASH = hash.digest("hex").slice(0, 16);
 
+const TARGETS = [
+  // Production Telegram webhook. Must resolve grammY or the build fails.
+  { entry: "src/entry/deno.ts", outfile: "dist/telegramWebhook.js", needsGrammy: true },
+  // Isolated concurrency harness. Deliberately has no grammY dependency.
+  { entry: "src/entry/claimHarness.ts", outfile: "dist/claimHarness.js", needsGrammy: false },
+];
+
 await mkdir("dist", { recursive: true });
 
-await build({
-  entryPoints: ["src/entry/deno.ts"],
-  outfile: OUTFILE,
-  bundle: true,
-  format: "esm",
-  platform: "neutral",
-  target: "es2022",
-  external: ["grammy", "grammy/web", "@base44/sdk"],
-  legalComments: "none",
-  // The deployed artifact is minified so it fits the function editor and deploys
-  // cheaply; the readable source of truth is src/ in this repository.
-  minify: process.env.MINIFY === "1",
-  define: { __SOURCE_HASH__: JSON.stringify(SOURCE_HASH) },
-  logLevel: "warning",
-});
+for (const target of TARGETS) {
+  await build({
+    entryPoints: [target.entry],
+    outfile: target.outfile,
+    bundle: true,
+    format: "esm",
+    platform: "neutral",
+    target: "es2022",
+    external: ["grammy", "grammy/web", "@base44/sdk"],
+    legalComments: "none",
+    // Deployed artifacts are minified so they fit the function editor and deploy
+    // cheaply; the readable source of truth is src/ in this repository.
+    minify: process.env.MINIFY === "1",
+    define: { __SOURCE_HASH__: JSON.stringify(SOURCE_HASH) },
+    logLevel: "warning",
+  });
 
-let code = await readFile(OUTFILE, "utf8");
-const before = code;
+  const original = await readFile(target.outfile, "utf8");
 
-// Deno resolves npm packages through the npm: scheme, not bare specifiers.
-// grammY is pinned to its web build on purpose: the Node build pulls CJS
-// abort-controller and node-fetch shims that do not load in this runtime.
-code = code.replace(/(from\s*)"grammy\/web"/g, `$1"${GRAMMY_SPECIFIER}"`);
-code = code.replace(/(from\s*)"grammy"/g, `$1"${GRAMMY_SPECIFIER}"`);
+  // Deno resolves npm packages through the npm: scheme, not bare specifiers.
+  // grammY is pinned to its web build on purpose: the Node build pulls CJS
+  // abort-controller and node-fetch shims that do not load in this runtime.
+  let code = original
+    .replace(/(from\s*)"grammy\/web"/g, `$1"${GRAMMY_SPECIFIER}"`)
+    .replace(/(from\s*)"grammy"/g, `$1"${GRAMMY_SPECIFIER}"`)
+    // The Base44 SDK is supplied by the platform runtime, not bundled.
+    .replace(/(from\s*)"@base44\/sdk"/g, '$1"npm:@base44/sdk@0.8.63"');
 
-// The Base44 SDK is supplied by the platform runtime, not bundled.
-code = code.replace(/(from\s*)"@base44\/sdk"/g, '$1"npm:@base44/sdk@0.8.63"');
+  if (target.needsGrammy && code === original) {
+    throw new Error(
+      `Build guard: no grammy import was rewritten in ${target.outfile}. Refusing to emit a bundle Deno cannot resolve.`,
+    );
+  }
 
-if (code === before) {
-  throw new Error("Build guard: no grammy import was rewritten. Refusing to emit a bundle Deno cannot resolve.");
+  await writeFile(target.outfile, code);
+  console.log(`built ${target.outfile} (${Buffer.byteLength(code)} bytes)`);
 }
 
-await writeFile(OUTFILE, code);
-console.log(`built ${OUTFILE} (${Buffer.byteLength(code)} bytes)`);
+console.log(`source hash ${SOURCE_HASH}`);

@@ -139,7 +139,7 @@ Deno.serve(async (req) => {
   }
 
   if (claim.outcome === "duplicate") {
-    return json({ ok: true, duplicate: true, update_id: updateId });
+    return json({ ok: true, duplicate: true, update_id: updateId, reason: claim.reason, bulk_used: claim.bulkUsed });
   }
 
   if (!bot) {
@@ -165,7 +165,7 @@ Deno.serve(async (req) => {
   try {
     await bot.handleUpdate(update as never);
     await store.finish(claim.recordId ?? "", "done");
-    return json({ ok: true, claimed: true, update_id: updateId, attempts: claim.attempts });
+    return json({ ok: true, claimed: true, update_id: updateId, attempts: claim.attempts, bulk_used: claim.bulkUsed });
   } catch (error) {
     // Acknowledged on purpose: a 5xx would make Telegram redeliver a broken update.
     await store.finish(claim.recordId ?? "", "failed", String(error));

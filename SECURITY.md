@@ -1,0 +1,39 @@
+# Security
+
+## Authorisation
+
+Every command checks authorisation server-side in the handler, never from callback data
+or a menu. Group commands require owner or verified group administrator. Owner commands
+require the owner allowlist. Unknown roles resolve to the least privileged answer.
+
+## Protections
+
+Moderation refuses to target: the actor themselves, any bot, the owner, an unverified
+member, or a group administrator without an explicit owner override. Owners are exempt
+from automated judgement.
+
+## Fail closed
+
+- A failed configuration read returns nothing and is never served stale.
+- A failed permission check disables enforcement.
+- A failed idempotency read is treated as already done.
+- An unreadable mode value can never enable a path: moderation defaults to off, filters
+  default to dry.
+
+## Injection
+
+Welcome templates are plain text. Both the template body and every substituted value are
+HTML-escaped, substitution is a single pass, and unknown variables are rejected at save
+time. Filter regex is refused before compilation if it contains a backreference, a nested
+quantifier, a quantified alternation or lookbehind, and input is truncated to 1000
+characters before any pattern runs.
+
+## Secrets
+
+No token, webhook secret or credential is stored in the repository, in an entity, or in
+an audit record. Audit rows hold fingerprints and lengths, never message text.
+
+## Not claimed
+
+No penetration test has been performed. No live attack has been attempted against the
+deployed bot from this source. Exactly-once processing is not claimed.

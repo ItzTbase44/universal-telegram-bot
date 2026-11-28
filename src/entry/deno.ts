@@ -14,6 +14,7 @@ import { FilterRepository, type FilterStoreClient } from "../lib/filters";
 import { RestrictionRepository, type RestrictionStoreClient } from "../lib/restrictions";
 import { ModerationLogRepository, type ModerationLogClient } from "../lib/moderation-log";
 import { AppealRepository, type AppealStoreClient } from "../lib/appeals";
+import { WelcomeEventRepository, type WelcomeEventClient } from "../lib/welcome-events";
 import type { AuditEvent, BotDeps } from "../types";
 import { BUILD_INFO } from "../version";
 
@@ -48,6 +49,7 @@ const deps: BotDeps = {
   restrictions: null as unknown as RestrictionRepository,
   moderationLog: null as unknown as ModerationLogRepository,
   appeals: null as unknown as AppealRepository,
+  welcomeEvents: null as unknown as WelcomeEventRepository,
   moderationAudit: async () => undefined,
 };
 
@@ -68,6 +70,9 @@ function bindRequestEntities(request: Request): void {
   );
   deps.moderationLog = new ModerationLogRepository(
     entities.TelegramModerationEvent as unknown as ModerationLogClient,
+  );
+  deps.welcomeEvents = new WelcomeEventRepository(
+    entities.TelegramWelcomeEvent as unknown as WelcomeEventClient,
   );
   deps.appeals = new AppealRepository(
     entities.TelegramAppeal as unknown as AppealStoreClient,

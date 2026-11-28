@@ -48,6 +48,10 @@ export interface GroupConfig {
   warnActionMinutes: number;
   muteDefaultMinutes: number;
   appealsEnabled: boolean;
+  goodbyeEnabled: boolean;
+  goodbyeText: string;
+  welcomeCleanup: boolean;
+  welcomeRulesButton: boolean;
   antilinkEnabled: boolean;
   welcomeEnabled: boolean;
   welcomeText: string;
@@ -191,6 +195,10 @@ export function toGroupConfig(record: Record<string, unknown>): GroupConfig {
     warnActionMinutes: num(record.warn_action_minutes, 60),
     muteDefaultMinutes: num(record.mute_default_minutes, 60),
     appealsEnabled: record.appeals_enabled !== false,
+    goodbyeEnabled: record.goodbye_enabled === true,
+    goodbyeText: String(record.goodbye_text ?? ""),
+    welcomeCleanup: record.welcome_cleanup === true,
+    welcomeRulesButton: record.welcome_rules_button === true,
     antilinkEnabled: record.antilink_enabled === true,
     welcomeEnabled: record.welcome_enabled === true,
     welcomeText: String(record.welcome_text ?? ""),
@@ -374,8 +382,11 @@ export class GroupRepository {
   }
 
   /** Unregister disables everything and invalidates the local cache entry. */
-  /** Moderation configuration patch. Single-record update, so no bulk quota is used. */
-  async updateModerationConfig(
+  /**
+   * Generic single-record configuration patch. One implementation for every feature,
+   * so filter, moderation and welcome settings cannot drift apart.
+   */
+  async patchConfig(
     chatId: number,
     patch: Record<string, unknown>,
     actorId: number,
@@ -399,29 +410,22 @@ export class GroupRepository {
     return next;
   }
 
-  /** Filter configuration patch. Single-record update, so no bulk quota is used. */
-  async updateFilterConfig(
+  /** Moderation configuration patch. Delegates to patchConfig. */
+  updateModerationConfig(
     chatId: number,
     patch: Record<string, unknown>,
     actorId: number,
   ): Promise<GroupConfig | null> {
-    const current = await this.fetchGroup(chatId);
-    if (!current) return null;
-    const updatedAt = new Date().toISOString();
-    await this.client.update(current.id, {
-      ...patch,
-      config_version: current.configVersion + 1,
-      updated_by: actorId,
-      updated_at: updatedAt,
-    });
-    const next = toGroupConfig({
-      ...current,
-      ...patch,
-      config_version: current.configVersion + 1,
-      updated_at: updatedAt,
-    } as unknown as Record<string, unknown>);
-    cacheSet(chatId, next, Date.now());
-    return next;
+    return this.patchConfig(chatId, patch, actorId);
+  }
+
+  /** Filter configuration patch. Delegates to patchConfig. */
+  updateFilterConfig(
+    chatId: number,
+    patch: Record<string, unknown>,
+    actorId: number,
+  ): Promise<GroupConfig | null> {
+    return this.patchConfig(chatId, patch, actorId);
   }
 
   /** Single-record update, so this never touches the shared bulk quota. */

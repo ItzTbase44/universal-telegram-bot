@@ -127,6 +127,12 @@ recovery, appeals, history and audit. Every destructive action needs both an act
 and an explicit per-group opt-in, plus fresh Telegram permission checks. Defaults to off.
 Nothing has moderated a real member. Details: `docs/PHASE-4-MODERATION.md`.
 
+## Phase 5 — welcome, goodbye and rules
+
+Validated templates with safe escaping and single-pass substitution, username fallback,
+an optional Rules button, join-message cleanup and `/setrules`. Off until an administrator
+enables them. Details: `docs/PHASE-5-WELCOME.md`.
+
 ## Architecture
 
 ```

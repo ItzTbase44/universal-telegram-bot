@@ -1,0 +1,29 @@
+# Changelog
+
+Production is build **0.4.0**. Everything below marked "source" is committed but not
+deployed, and the live bot does not expose it.
+
+## Unreleased — build 1.0.0 (source only)
+
+### Phase 5 — welcome, goodbye and rules
+Welcome and goodbye templates with validated variables, safe HTML escaping, single-pass
+substitution, username fallback, optional Rules button and join-message cleanup, plus
+`/setrules`. Delivery is logged as sent, skipped or failed. 25 tests.
+
+### Phase 4 — moderation and enforcement
+Delete, mute, unmute, kick, ban, unban, durations, warning threshold, expiry recovery,
+appeals, history and audit. A destructive action requires an active mode, an explicit
+per-group opt-in, a registered group, fresh Telegram permissions and a target passing
+every protection. Defaults to off. Nothing has moderated a real member. 62 tests.
+
+### Phase 3 — content filters
+Offline URL and domain analysis, invite detection, keyword and regex rules, contact and
+forward detection, media restrictions. Unsafe regex is refused before compilation. 64 tests.
+
+### Phase 2 — anti-spam and anti-flood
+Eight detectors with bounded in-memory windows. Clean messages cost one cached read.
+Nothing acts on a detection. 22 tests.
+
+## 0.4.0 — production
+Warning system, group registration, owner panel, audit trail, durable update
+deduplication. Rollback point, tagged `v0.4.0` (commit `b2a84e8`).

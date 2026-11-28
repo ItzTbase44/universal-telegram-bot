@@ -1,0 +1,57 @@
+// Runs every suite. Each pure module is bundled first, then its tests run.
+// Usage: node tests/run-all.mjs
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+
+const MODULES = [
+  ["template", "src/modules/welcome/template.ts"],
+  ["plan", "src/modules/moderation/plan.ts"],
+  ["duration", "src/modules/moderation/duration.ts"],
+  ["executor", "src/modules/moderation/executor.ts"],
+  ["urls", "src/modules/filters/urls.ts"],
+  ["regex", "src/modules/filters/safe-regex.ts"],
+  ["text", "src/modules/filters/text.ts"],
+  ["engine", "src/modules/filters/engine.ts"],
+  ["detectors", "src/modules/antispam/detectors.ts"],
+  ["permissions", "src/lib/permissions.ts"],
+  ["warnings", "src/lib/warnings.ts"],
+];
+
+const SUITES = [
+  "tests/welcome.test.mjs",
+  "tests/moderation.test.mjs",
+  "tests/filters.test.mjs",
+  "tests/antispam.test.mjs",
+  "tests/permissions.test.mjs",
+  "tests/warnings.test.mjs",
+  "tests/inventory.mjs",
+];
+
+for (const [name, source] of MODULES) {
+  execFileSync("npx", ["esbuild", source, "--bundle", "--format=esm", "--platform=node",
+    `--outfile=tests/.${name}.mjs`, "--log-level=error"], { stdio: "inherit" });
+}
+
+let failed = 0;
+let total = 0;
+for (const suite of SUITES) {
+  if (!existsSync(suite)) {
+    console.log(`MISSING ${suite}`);
+    failed += 1;
+    continue;
+  }
+  try {
+    const out = execFileSync("node", [suite], { encoding: "utf8" });
+    const match = /(\d+) passed/.exec(out);
+    const count = match ? Number(match[1]) : 0;
+    total += count;
+    console.log(`PASS ${suite} (${count})`);
+  } catch (error) {
+    failed += 1;
+    console.log(`FAIL ${suite}`);
+    console.log(String(error.stdout ?? "").split("\n").filter((l) => l.includes("FAIL")).join("\n"));
+  }
+}
+
+console.log(`\n${total} tests passed across ${SUITES.length} suites, ${failed} suite(s) failed`);
+process.exit(failed === 0 ? 0 : 1);

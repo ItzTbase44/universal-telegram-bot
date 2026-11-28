@@ -9,6 +9,7 @@ import { registerStart } from "./start";
 import { registerAntiSpamCommand } from "./antispam";
 import { registerFilterCommands } from "./filters";
 import { registerModerationCommands } from "./moderation";
+import { registerWelcomeCommands } from "./welcome";
 import { registerWarningCommands } from "./warnings";
 
 export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
@@ -21,5 +22,6 @@ export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
   registerAntiSpamCommand(bot, deps);
   registerFilterCommands(bot, deps);
   registerModerationCommands(bot, deps);
+  registerWelcomeCommands(bot, deps);
   registerOwnerCommands(bot, deps);
 }

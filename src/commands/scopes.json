@@ -25,7 +25,10 @@
     "unban",
     "moderation",
     "history",
-    "appeals"
+    "appeals",
+    "welcome",
+    "goodbye",
+    "setrules"
   ],
   "ownerGroup": [
     "register",

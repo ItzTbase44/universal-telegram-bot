@@ -21,4 +21,21 @@ export function registerRules(bot: Composer<Context>, deps: BotDeps): void {
       { parse_mode: "HTML" },
     );
   });
+
+  // The welcome message's Rules button. The chat is checked against the callback data
+  // so a button from one group cannot surface another group's rules.
+  bot.callbackQuery(/^w:rules:(-?\d+)$/, async (ctx) => {
+    const chatId = Number((ctx.match as RegExpMatchArray)[1]);
+    if (!ctx.chat || ctx.chat.id !== chatId) {
+      await ctx.answerCallbackQuery({ text: "This button does not belong to this chat." });
+      return;
+    }
+    const group = await deps.groups.getGroup(chatId, "display");
+    await ctx.answerCallbackQuery();
+    if (!group || group.status !== "active" || group.rulesText.length === 0) {
+      await ctx.reply("No rules are configured for this group yet.");
+      return;
+    }
+    await ctx.reply(`📜 <b>Rules</b>\n\n${escapeHtml(group.rulesText)}`, { parse_mode: "HTML" });
+  });
 }

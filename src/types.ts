@@ -9,6 +9,7 @@ import type { FilterRepository } from "./lib/filters";
 import type { RestrictionRepository } from "./lib/restrictions";
 import type { ModerationLogRepository } from "./lib/moderation-log";
 import type { AppealRepository } from "./lib/appeals";
+import type { WelcomeEventRepository } from "./lib/welcome-events";
 
 export type FeaturePhase = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -101,6 +102,8 @@ export interface BotDeps {
   moderationLog: ModerationLogRepository;
   /** Member appeals. */
   appeals: AppealRepository;
+  /** Welcome and goodbye delivery log. */
+  welcomeEvents: WelcomeEventRepository;
 }
 
 export interface FeatureModule {

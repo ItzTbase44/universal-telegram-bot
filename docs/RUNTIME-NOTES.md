@@ -64,3 +64,62 @@ Electing a winner from create plus read, with no atomic step, produced 2 executi
 Sustained throughput is about 25 updates a minute because of the bulk update ceiling. Past
 that the function returns 503 and Telegram retries, which is the correct failure mode: an
 update is delayed, never sent twice.
+
+## Production readiness audit (build 0.1.6)
+
+Measured on 2026-11-29 against the deployed function, not inferred from docs.
+
+### Deployment provenance
+
+The build injects `sourceHash`, a SHA-256 over `src/` and `build.mjs`, and the webhook
+health payload returns it. A clean clone of the committed revision rebuilt to a
+byte-identical artifact with the same hash (`57b7984775d0397d`), so a deployment can be
+traced to an exact source revision.
+
+### Rate limit scope
+
+`entity_update_bulk` allows 25 calls per 60 seconds **per caller identity**, not per
+function instance. Proven by exhausting the budget inside `bulkProbe`, then observing the
+separate `telegramWebhook` function refused with the same limit. In this architecture every
+function call shares one service token, so the budget is effectively app-wide.
+
+Consequence: about 25 updates per minute, because each claim costs one bulk update.
+Past that the webhook returns 503 and Telegram retries, so updates are delayed rather than
+duplicated.
+
+### Reducing bulk usage (not yet implemented)
+
+An uncontended update does not need the atomic arbiter. Proposed fast path: create the
+record directly as `processing`, settle, re-read, and skip the bulk compare-and-set when
+exactly one record exists for that update ID. Only genuine contention pays for the CAS.
+A later duplicate always sees the earlier live record and is rejected without any bulk
+call, so correctness is preserved while ordinary traffic costs zero bulk updates.
+This would move the ceiling from roughly 25 updates per minute to the read/create limits,
+which were not reached at 40 to 60 calls. It needs the same concurrency suite re-run before
+being trusted.
+
+### Scheduled cleanup
+
+Verified by temporarily setting a 5-minute schedule: the workflow fired itself at
+21:55:00 UTC with trigger `scheduled`, completed in 1668 ms, and invoked
+`cleanupTelegramUpdates`. The daily 03:00 Asia/Riyadh schedule was restored afterwards.
+
+### Cleanup safety
+
+Cleanup filters on `state` plus `expires_at < now`, so it only ever removes records whose
+retention has already elapsed. Proven with two `processing` records: the one expiring in
+2026-12 survived, the one expiring in 2020 was deleted.
+
+### Recovery risk
+
+The lease is 120 seconds. If a handler runs longer than that, another instance may reclaim
+the update and both would run, producing a duplicate side effect. Handlers are currently
+sub-second, so this is theoretical, but it becomes real once a feature performs slow
+network work inside the handler.
+
+### Owner authorization
+
+Owner identity comes from `TELEGRAM_OWNER_IDS` and is checked with `ownerIds.includes`.
+The webhook acknowledges an update regardless of who sent it, because the gate runs inside
+the handler, so the HTTP response cannot distinguish an allowed command from a denied one.
+Denial is only observable in the Telegram reply itself.

@@ -6,6 +6,9 @@ import type { GroupRepository } from "./lib/groups";
 import type { AuditRepository } from "./lib/audit-log";
 import type { WarningRepository } from "./lib/warnings";
 import type { FilterRepository } from "./lib/filters";
+import type { RestrictionRepository } from "./lib/restrictions";
+import type { ModerationLogRepository } from "./lib/moderation-log";
+import type { AppealRepository } from "./lib/appeals";
 
 export type FeaturePhase = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -92,6 +95,12 @@ export interface BotDeps {
   filters: FilterRepository;
   /** Content filter detection log. */
   filterEvents: FilterEventSink;
+  /** Active mutes and bans, for lifting and expiry recovery. */
+  restrictions: RestrictionRepository;
+  /** Moderation history and the idempotency guard. */
+  moderationLog: ModerationLogRepository;
+  /** Member appeals. */
+  appeals: AppealRepository;
 }
 
 export interface FeatureModule {

@@ -6,7 +6,8 @@
     "ping"
   ],
   "group": [
-    "rules"
+    "rules",
+    "appeal"
   ],
   "groupAdmin": [
     "warn",
@@ -16,7 +17,15 @@
     "filters",
     "addfilter",
     "removefilter",
-    "links"
+    "links",
+    "mute",
+    "unmute",
+    "kick",
+    "ban",
+    "unban",
+    "moderation",
+    "history",
+    "appeals"
   ],
   "ownerGroup": [
     "register",

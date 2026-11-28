@@ -3,6 +3,9 @@ import { isGroupType } from "../lib/telegram";
 import type { GroupConfig } from "../lib/groups";
 import type { WarningRow } from "../lib/warnings";
 import { denyIfNotGroupStaff, escapeHtml } from "../ui/guard";
+import { executeModeration } from "../modules/moderation/executor";
+import { humanDuration } from "../modules/moderation/duration";
+import { moderationApi } from "./moderation";
 import type { BotDeps } from "../types";
 
 interface Target {
@@ -112,6 +115,45 @@ export function registerWarningCommands(bot: Composer<Context>, deps: BotDeps): 
     }
 
     const count = await deps.warnings.count(ctx.chat!.id, target.userId, new Date().toISOString());
+
+    // The threshold fires exactly once, when the limit is reached. A later warning does
+    // not re-apply it, so nobody is punished twice for the same threshold. An unreliable
+    // count never triggers an action.
+    let thresholdLine = "";
+    if (group.warnAction !== "none" && count.reliable && count.distinct === group.warnLimit) {
+      const result = await executeModeration(
+        moderationApi(ctx),
+        {
+          groups: deps.groups,
+          restrictions: deps.restrictions,
+          moderationLog: deps.moderationLog,
+          ownerIds: deps.config.ownerIds,
+          log: deps.log,
+        },
+        {
+          chatId: ctx.chat!.id,
+          botId: ctx.me.id,
+          actorId: ctx.from!.id,
+          targetId: target.userId,
+          action: group.warnAction,
+          durationMinutes: group.warnActionMinutes,
+          reason: `warning limit reached (${count.distinct}/${group.warnLimit})`,
+          updateId: ctx.update.update_id,
+          messageId: null,
+          force: false,
+        },
+      );
+      if (result.outcome === "allowed") {
+        thresholdLine = `✅ Limit reached: ${group.warnAction} applied for ${humanDuration(group.warnActionMinutes)}.`;
+      } else if (result.outcome === "dry") {
+        thresholdLine = `🧪 Limit reached. Dry run: would ${group.warnAction}. Nothing was sent to Telegram.`;
+      } else if (result.outcome === "duplicate") {
+        thresholdLine = "ℹ️ Limit reached, but this action already ran for this update.";
+      } else {
+        thresholdLine = `⛔ Limit reached, but no action ran: ${escapeHtml(result.reason)}`;
+      }
+    }
+
     void deps.moderationAudit({
       chatId: ctx.chat!.id,
       actorId: ctx.from!.id,
@@ -131,7 +173,10 @@ export function registerWarningCommands(bot: Composer<Context>, deps: BotDeps): 
         countLine(group, count.distinct, count.reliable),
         `Expires after ${group.warnExpiryDays} days`,
         "",
-        "<i>Enforcement is disabled in this build. No mute, kick or ban was applied.</i>",
+        thresholdLine ||
+          (group.warnAction === "none"
+            ? "<i>No threshold action is configured for this group.</i>"
+            : "<i>Threshold not reached.</i>"),
       ].join("\n"),
       { parse_mode: "HTML" },
     );

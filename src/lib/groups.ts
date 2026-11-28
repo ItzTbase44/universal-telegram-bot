@@ -43,6 +43,11 @@ export interface GroupConfig {
   blockDocuments: boolean;
   blockPhotos: boolean;
   blockVideos: boolean;
+  moderationMode: "off" | "dry" | "active";
+  warnAction: "none" | "mute" | "kick" | "ban";
+  warnActionMinutes: number;
+  muteDefaultMinutes: number;
+  appealsEnabled: boolean;
   antilinkEnabled: boolean;
   welcomeEnabled: boolean;
   welcomeText: string;
@@ -102,6 +107,20 @@ function parseFilterMode(value: unknown): "off" | "dry" | "active" {
 function parseLinkPolicy(value: unknown): "allow" | "deny" | "allowlist" {
   const raw = String(value ?? "").trim().toLowerCase();
   return raw === "deny" || raw === "allowlist" ? raw : "allow";
+}
+
+/**
+ * Moderation defaults to off. Dry and active both require an explicit opt-in, so an
+ * unreadable or missing value can never enable a destructive path.
+ */
+function parseModerationMode(value: unknown): "off" | "dry" | "active" {
+  const raw = String(value ?? "").trim().toLowerCase();
+  return raw === "dry" || raw === "active" ? raw : "off";
+}
+
+function parseWarnAction(value: unknown): "none" | "mute" | "kick" | "ban" {
+  const raw = String(value ?? "").trim().toLowerCase();
+  return raw === "mute" || raw === "kick" || raw === "ban" ? raw : "none";
 }
 
 export const DEFAULT_WARN_EXPIRY_DAYS = 30;
@@ -167,6 +186,11 @@ export function toGroupConfig(record: Record<string, unknown>): GroupConfig {
     blockDocuments: record.block_documents === true,
     blockPhotos: record.block_photos === true,
     blockVideos: record.block_videos === true,
+    moderationMode: parseModerationMode(record.moderation_mode),
+    warnAction: parseWarnAction(record.warn_action),
+    warnActionMinutes: num(record.warn_action_minutes, 60),
+    muteDefaultMinutes: num(record.mute_default_minutes, 60),
+    appealsEnabled: record.appeals_enabled !== false,
     antilinkEnabled: record.antilink_enabled === true,
     welcomeEnabled: record.welcome_enabled === true,
     welcomeText: String(record.welcome_text ?? ""),
@@ -350,6 +374,31 @@ export class GroupRepository {
   }
 
   /** Unregister disables everything and invalidates the local cache entry. */
+  /** Moderation configuration patch. Single-record update, so no bulk quota is used. */
+  async updateModerationConfig(
+    chatId: number,
+    patch: Record<string, unknown>,
+    actorId: number,
+  ): Promise<GroupConfig | null> {
+    const current = await this.fetchGroup(chatId);
+    if (!current) return null;
+    const updatedAt = new Date().toISOString();
+    await this.client.update(current.id, {
+      ...patch,
+      config_version: current.configVersion + 1,
+      updated_by: actorId,
+      updated_at: updatedAt,
+    });
+    const next = toGroupConfig({
+      ...current,
+      ...patch,
+      config_version: current.configVersion + 1,
+      updated_at: updatedAt,
+    } as unknown as Record<string, unknown>);
+    cacheSet(chatId, next, Date.now());
+    return next;
+  }
+
   /** Filter configuration patch. Single-record update, so no bulk quota is used. */
   async updateFilterConfig(
     chatId: number,

@@ -120,6 +120,13 @@ forward detection, media restrictions. Regex rules are validated against catastr
 backtracking before they are ever compiled. No message causes an HTTP request. Details:
 `docs/PHASE-3-FILTERS.md`.
 
+## Phase 4 — moderation
+
+Delete, mute, unmute, kick, ban, unban, temporary durations, warning thresholds, expiry
+recovery, appeals, history and audit. Every destructive action needs both an active mode
+and an explicit per-group opt-in, plus fresh Telegram permission checks. Defaults to off.
+Nothing has moderated a real member. Details: `docs/PHASE-4-MODERATION.md`.
+
 ## Architecture
 
 ```

@@ -11,6 +11,9 @@ import { GroupRepository, type GroupStoreClient } from "../lib/groups";
 import { AuditRepository, type AuditClient } from "../lib/audit-log";
 import { WarningRepository, type WarningStoreClient } from "../lib/warnings";
 import { FilterRepository, type FilterStoreClient } from "../lib/filters";
+import { RestrictionRepository, type RestrictionStoreClient } from "../lib/restrictions";
+import { ModerationLogRepository, type ModerationLogClient } from "../lib/moderation-log";
+import { AppealRepository, type AppealStoreClient } from "../lib/appeals";
 import type { AuditEvent, BotDeps } from "../types";
 import { BUILD_INFO } from "../version";
 
@@ -42,6 +45,9 @@ const deps: BotDeps = {
   spamEvents: { record: async () => {} },
   filters: null as unknown as FilterRepository,
   filterEvents: { record: async () => {} },
+  restrictions: null as unknown as RestrictionRepository,
+  moderationLog: null as unknown as ModerationLogRepository,
+  appeals: null as unknown as AppealRepository,
   moderationAudit: async () => undefined,
 };
 
@@ -56,6 +62,15 @@ function bindRequestEntities(request: Request): void {
   );
   deps.filters = new FilterRepository(
     entities.TelegramFilterRule as unknown as FilterStoreClient,
+  );
+  deps.restrictions = new RestrictionRepository(
+    entities.TelegramRestriction as unknown as RestrictionStoreClient,
+  );
+  deps.moderationLog = new ModerationLogRepository(
+    entities.TelegramModerationEvent as unknown as ModerationLogClient,
+  );
+  deps.appeals = new AppealRepository(
+    entities.TelegramAppeal as unknown as AppealStoreClient,
   );
   deps.filterEvents = {
     record: async (entry) => {

@@ -80,12 +80,25 @@ for (const file of walk("src")) {
     if (/denyIfNotGroupStaff/.test(after)) helpers.push(m[1]);
   }
 
-  for (const m of text.matchAll(/command\("([a-z_]+)",\s*async/g)) {
+  for (const m of text.matchAll(/command\("([a-z_]+)",\s*([A-Za-z_$][\w$]*)?/g)) {
     if (!scopes.groupAdmin.includes(m[1])) continue;
     const body = text.slice(m.index, m.index + 700);
     const direct = /denyIfNotGroupStaff/.test(body);
     const viaHelper = helpers.some((name) => new RegExp(`\\b${name}\\(`).test(body));
-    if (!direct && !viaHelper) {
+
+    // A handler may be a named factory such as runAction("mute", 60). Resolve it and
+    // require the gate inside that factory's own body.
+    let viaFactory = false;
+    const handlerIdent = m[2];
+    if (handlerIdent) {
+      const defIndex = text.search(new RegExp(`(?:const|function)\\s+${handlerIdent}\\s*=`));
+      if (defIndex >= 0) {
+        const factoryBody = text.slice(defIndex, defIndex + 1200);
+        viaFactory = /denyIfNotGroupStaff/.test(factoryBody);
+      }
+    }
+
+    if (!direct && !viaHelper && !viaFactory) {
       fail(`group admin command /${m[1]} has no server-side staff gate in its handler`);
     }
   }

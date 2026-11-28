@@ -1,0 +1,23 @@
+import type { FeatureModule } from "../types";
+import { aiFeature } from "./ai";
+import { automationFeature } from "./automation";
+import { broadcastFeature } from "./broadcast";
+import { channelsFeature } from "./channels";
+import { forwardingFeature } from "./forwarding";
+import { groupsFeature } from "./groups";
+import { healthFeature } from "./health";
+import { scheduledFeature } from "./scheduled";
+import { securityFeature } from "./security";
+
+/** Every capability the project promises, with the phase that delivers it. */
+export const FEATURES: FeatureModule[] = [
+  groupsFeature,
+  channelsFeature,
+  forwardingFeature,
+  automationFeature,
+  scheduledFeature,
+  broadcastFeature,
+  aiFeature,
+  securityFeature,
+  healthFeature,
+];

@@ -1,0 +1,22 @@
+{
+  "name": "universal-telegram-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "IT'z Universal Telegram Super Bot: grammY + TypeScript on a Base44 backend.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "deploy:print": "node build.mjs && wc -c dist/telegramWebhook.js"
+  },
+  "dependencies": {
+    "grammy": "1.48.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10",
+    "typescript": "5.9.3",
+    "@types/node": "24.7.0"
+  }
+}

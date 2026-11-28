@@ -27,6 +27,7 @@ export interface GroupConfig {
   welcomeText: string;
   rulesText: string;
   warnLimit: number;
+  warnExpiryDays: number;
   configVersion: number;
   permissionsOk: boolean;
   permissionsDetail: string;
@@ -50,6 +51,7 @@ export const DISPLAY_TTL_MS = 60_000;
 export const ENFORCE_TTL_MS = 15_000;
 const MAX_CACHE_ENTRIES = 200;
 
+export const DEFAULT_WARN_EXPIRY_DAYS = 30;
 export const DEFAULT_WARN_LIMIT = 3;
 
 interface CacheEntry {
@@ -96,6 +98,7 @@ export function toGroupConfig(record: Record<string, unknown>): GroupConfig {
     welcomeText: String(record.welcome_text ?? ""),
     rulesText: String(record.rules_text ?? ""),
     warnLimit: Number(record.warn_limit ?? DEFAULT_WARN_LIMIT),
+    warnExpiryDays: Number(record.warn_expiry_days ?? DEFAULT_WARN_EXPIRY_DAYS),
     configVersion: Number(record.config_version ?? 1),
     permissionsOk: record.permissions_ok === true,
     permissionsDetail: String(record.permissions_detail ?? ""),
@@ -257,6 +260,7 @@ export class GroupRepository {
         welcome_text: "",
         rules_text: "",
         warn_limit: DEFAULT_WARN_LIMIT,
+        warn_expiry_days: DEFAULT_WARN_EXPIRY_DAYS,
         config_version: 1,
         registered_by: input.actorId,
         registered_at: now,

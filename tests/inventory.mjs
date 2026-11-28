@@ -21,7 +21,10 @@ const panel = read("src/ui/panel.ts");
 const groups = read("src/features/groups.ts");
 
 console.log("commands");
-const declaredList = [...scopes.public, ...scopes.group, ...scopes.owner];
+const declaredList = [
+  ...scopes.public, ...scopes.group, ...scopes.groupAdmin,
+  ...scopes.ownerGroup, ...scopes.owner,
+];
 const declared = new Set(declaredList);
 if (declared.size !== declaredList.length) fail("duplicate command in scopes.json");
 
@@ -58,12 +61,25 @@ for (const file of walk("src")) {
   const text = read(file);
   for (const m of text.matchAll(/command\("([a-z_]+)",\s*async/g)) {
     const name = m[1];
-    if (!scopes.owner.includes(name)) continue;
+    if (![...scopes.owner, ...scopes.ownerGroup].includes(name)) continue;
     const body = text.slice(m.index, m.index + 400);
     if (!/denyIfNotOwner/.test(body)) fail(`owner command /${name} has no server-side gate in its handler`);
   }
 }
 ok("every owner command calls denyIfNotOwner before doing work");
+
+console.log("group admin gating");
+for (const file of walk("src")) {
+  const text = read(file);
+  for (const m of text.matchAll(/command\("([a-z_]+)",\s*async/g)) {
+    if (!scopes.groupAdmin.includes(m[1])) continue;
+    const body = text.slice(m.index, m.index + 400);
+    if (!/denyIfNotGroupStaff/.test(body)) {
+      fail(`group admin command /${m[1]} has no server-side staff gate in its handler`);
+    }
+  }
+}
+ok("every group admin command calls denyIfNotGroupStaff before doing work");
 
 console.log(`\n${failures === 0 ? "inventory clean" : `${failures} failure(s)`}`);
 process.exit(failures === 0 ? 0 : 1);

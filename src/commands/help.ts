@@ -9,10 +9,23 @@ export function registerHelp(bot: Composer<Context>, deps: BotDeps): void {
     const owner = isOwner(deps, ctx.from?.id);
     const inGroup = isGroupType(ctx.chat?.type);
 
-    // Only list what this caller can actually use, in the chat they are in.
+    // Admin commands are only listed for real administrators. A failed lookup means
+    // they are not listed, which is the safe direction.
+    let admin = owner;
+    if (inGroup && !owner) {
+      try {
+        const member = await ctx.api.getChatMember(ctx.chat!.id, ctx.from!.id);
+        admin = member.status === "administrator" || member.status === "creator";
+      } catch {
+        admin = false;
+      }
+    }
+
     const visible = COMMANDS.filter((spec) => {
       if (spec.scope === "owner") return owner && !inGroup;
-      if (spec.scope === "group") return inGroup && (owner || !spec.ownerOnly);
+      if (spec.scope === "ownerGroup") return owner && inGroup;
+      if (spec.scope === "groupAdmin") return inGroup && admin;
+      if (spec.scope === "group") return inGroup;
       return true;
     });
 
@@ -22,7 +35,7 @@ export function registerHelp(bot: Composer<Context>, deps: BotDeps): void {
       ...visible.map((spec) => `/${spec.command} — ${spec.description}`),
     ];
     if (!inGroup && owner) lines.push("", "Open /panel for the control center.");
-    if (inGroup) lines.push("", "Group configuration is managed by the bot owner.");
+    if (inGroup && !admin) lines.push("", "Group configuration is managed by the bot owner.");
     await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
   });
 }

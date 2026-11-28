@@ -4,6 +4,7 @@ import type { Logger } from "./lib/logger";
 import type { BuildInfo } from "./version";
 import type { GroupRepository } from "./lib/groups";
 import type { AuditRepository } from "./lib/audit-log";
+import type { WarningRepository } from "./lib/warnings";
 
 export type FeaturePhase = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -41,6 +42,8 @@ export interface BotDeps {
   groups: GroupRepository;
   /** Read access to the audit trail for the Activity Logs screen. */
   auditLog: AuditRepository;
+  /** Event-sourced warning store. Rebound per request by the webhook entry. */
+  warnings: WarningRepository;
   /** Durable moderation/config audit trail. Never receives secrets or message text. */
   moderationAudit: ModerationAuditSink;
 }

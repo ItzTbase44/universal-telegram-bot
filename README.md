@@ -99,6 +99,14 @@ inventory test fails if a menu entry, handler or callback route disagree.
 The 21 fake group commands and 9 fake default commands found in the Telegram menu were
 cleared from every scope. Full reference: `docs/COMMANDS.md`.
 
+## Warning system (build 0.4.0)
+
+Event-sourced: one row per violation, and the count is derived at read time from
+distinct `update_id` values. There is no counter, so duplicate rows after a retry cannot
+inflate a count, and no bulk quota is spent. `/warn`, `/warnings` and `/unwarn` are
+owner or group-admin only and group-scoped. Enforcement does not exist yet; reaching the
+limit does nothing. Details and measured limits: `docs/WARNINGS.md`.
+
 ## Architecture
 
 ```

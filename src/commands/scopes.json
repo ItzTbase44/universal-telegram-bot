@@ -1,5 +1,7 @@
 {
   "public": ["start", "help", "id", "ping"],
-  "group": ["rules", "register", "unregister"],
+  "group": ["rules"],
+  "groupAdmin": ["warn", "warnings", "unwarn"],
+  "ownerGroup": ["register", "unregister"],
   "owner": ["panel", "status", "groups", "logs"]
 }

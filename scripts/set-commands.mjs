@@ -18,6 +18,9 @@ export const DESCRIPTIONS = {
   id: "Show your Telegram user and chat ID",
   ping: "Check responsiveness and build info",
   rules: "Show this group's rules",
+  warn: "Warn a member (admin)",
+  warnings: "Show a member's warnings (admin)",
+  unwarn: "Remove a member's latest warning (admin)",
   register: "Register this group (owner)",
   unregister: "Unregister this group (owner)",
   panel: "Open the control center",
@@ -30,8 +33,10 @@ const entries = (names) =>
   names.map((command) => ({ command, description: DESCRIPTIONS[command] ?? command }));
 
 const PUBLIC = entries(SCOPES.public);
-const GROUP_MEMBER = entries([...SCOPES.public, "rules"]);
-const GROUP_ADMIN = entries([...SCOPES.public, "rules", "register", "unregister"]);
+const GROUP_MEMBER = entries([...SCOPES.public, ...SCOPES.group]);
+const GROUP_ADMIN = entries([
+  ...SCOPES.public, ...SCOPES.group, ...SCOPES.groupAdmin, ...SCOPES.ownerGroup,
+]);
 const OWNER = entries([...SCOPES.public, ...SCOPES.owner]);
 
 /** Menus to apply, in order. Owner chat scopes override the private default. */

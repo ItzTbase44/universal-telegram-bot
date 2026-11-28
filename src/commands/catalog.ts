@@ -1,9 +1,9 @@
 // Single source of truth for commands, their scope and their menu text.
 // scripts/set-commands.mjs imports scopes.json directly, so the Telegram menus and
-// the /help output can never drift apart.
+// the /help output cannot drift apart.
 import SCOPES from "./scopes.json";
 
-export type CommandScope = "public" | "group" | "owner";
+export type CommandScope = "public" | "group" | "groupAdmin" | "ownerGroup" | "owner";
 
 export interface CommandSpec {
   command: string;
@@ -18,6 +18,9 @@ const DESCRIPTIONS: Record<string, string> = {
   id: "Show your Telegram user and chat ID",
   ping: "Check responsiveness and build info",
   rules: "Show this group's rules",
+  warn: "Warn a member (admin)",
+  warnings: "Show a member's warnings (admin)",
+  unwarn: "Remove a member's latest warning (admin)",
   register: "Register this group (owner)",
   unregister: "Unregister this group (owner)",
   panel: "Open the control center",
@@ -31,16 +34,14 @@ function build(scope: CommandScope, names: string[]): CommandSpec[] {
     command,
     description: DESCRIPTIONS[command] ?? command,
     scope,
-    ownerOnly: scope === "owner",
+    ownerOnly: scope === "owner" || scope === "ownerGroup",
   }));
 }
 
 export const COMMANDS: CommandSpec[] = [
   ...build("public", SCOPES.public),
   ...build("group", SCOPES.group),
+  ...build("groupAdmin", SCOPES.groupAdmin),
+  ...build("ownerGroup", SCOPES.ownerGroup),
   ...build("owner", SCOPES.owner),
 ];
-
-export const PUBLIC_NAMES: string[] = SCOPES.public;
-export const GROUP_NAMES: string[] = SCOPES.group;
-export const OWNER_NAMES: string[] = SCOPES.owner;

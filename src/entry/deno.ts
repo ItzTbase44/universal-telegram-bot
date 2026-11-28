@@ -7,6 +7,7 @@ import { loadConfig, missingConfig } from "../config";
 import { createLogger } from "../lib/logger";
 import { commandName, timingSafeEqual } from "../lib/telegram";
 import { type EntityClient, UpdateClaimStore } from "../lib/updates";
+import { GroupRepository, type GroupStoreClient } from "../lib/groups";
 import type { AuditEvent, BotDeps } from "../types";
 import { BUILD_INFO } from "../version";
 
@@ -23,7 +24,43 @@ const audit = async (event: AuditEvent): Promise<void> => {
   log.info("audit", { ...event });
 };
 
-const deps: BotDeps = { config, audit, log, build: BUILD_INFO };
+// The group repository and audit sink are rebound per request because the entity
+// client is built from the request. Every request in an isolate uses an equivalent
+// service-role client for this app, so a concurrent rebind cannot change what a
+// handler is permitted to read or write.
+const deps: BotDeps = {
+  config,
+  audit,
+  log,
+  build: BUILD_INFO,
+  groups: null as unknown as GroupRepository,
+  moderationAudit: async () => undefined,
+};
+
+function bindRequestEntities(request: Request): void {
+  const entities = createClientFromRequest(request).asServiceRole.entities as Record<string, any>;
+  deps.groups = new GroupRepository(entities.TelegramGroup as unknown as GroupStoreClient);
+  deps.moderationAudit = async (entry) => {
+    try {
+      await entities.TelegramModerationAudit.create({
+        chat_id: entry.chatId,
+        actor_id: entry.actorId,
+        target_id: entry.targetId,
+        action: entry.action,
+        outcome: entry.outcome,
+        dry_run: entry.dryRun,
+        reason: (entry.reason ?? "").slice(0, 200),
+        at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString(),
+      });
+    } catch (error) {
+      log.warn("moderation audit write failed", {
+        action: entry.action,
+        error: String(error).slice(0, 120),
+      });
+    }
+  };
+}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -141,6 +178,8 @@ Deno.serve(async (req) => {
   if (claim.outcome === "duplicate") {
     return json({ ok: true, duplicate: true, update_id: updateId, reason: claim.reason, bulk_used: claim.bulkUsed });
   }
+
+  bindRequestEntities(req);
 
   if (!bot) {
     if (!config.botToken) {

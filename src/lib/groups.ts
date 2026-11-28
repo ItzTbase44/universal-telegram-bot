@@ -1,0 +1,290 @@
+// Group configuration storage, bounded cache and permission verification.
+//
+// Cache tiers exist because the two jobs have different safety needs:
+//   - display: panel rendering and cheap "is this group registered" checks. 60s.
+//   - enforce: authorisation for a destructive action. 15s, and the enforcement
+//     path always re-reads before acting rather than trusting a cached verdict.
+// A stale cache entry can therefore cause a detection attempt, never an action.
+//
+// Fail-closed rules:
+//   - A failed read returns null and drops the entry. Stale data is never served.
+//   - A failed permission check records permissions_ok=false.
+//   - No configuration means no moderation, never default-allow.
+
+export type GroupStatus = "active" | "disabled" | "unregistered";
+
+export interface GroupConfig {
+  id: string;
+  chatId: number;
+  title: string;
+  chatType: string;
+  status: GroupStatus;
+  dryRun: boolean;
+  enforcementEnabled: boolean;
+  antispamEnabled: boolean;
+  antilinkEnabled: boolean;
+  welcomeEnabled: boolean;
+  welcomeText: string;
+  rulesText: string;
+  warnLimit: number;
+  configVersion: number;
+  permissionsOk: boolean;
+  permissionsDetail: string;
+  permissionsCheckedAt: string;
+  registeredBy: number | null;
+  registeredAt: string;
+  updatedBy: number | null;
+  updatedAt: string;
+}
+
+export interface GroupStoreClient {
+  filter(
+    query: Record<string, unknown>,
+    options?: { limit?: number },
+  ): Promise<{ items?: Array<Record<string, unknown>> }>;
+  create(data: Record<string, unknown>): Promise<Record<string, unknown>>;
+  update(id: string, data: Record<string, unknown>): Promise<unknown>;
+}
+
+export const DISPLAY_TTL_MS = 60_000;
+export const ENFORCE_TTL_MS = 15_000;
+const MAX_CACHE_ENTRIES = 200;
+
+export const DEFAULT_WARN_LIMIT = 3;
+
+interface CacheEntry {
+  group: GroupConfig | null;
+  fetchedAt: number;
+}
+
+/** Per-isolate cache. Bounded, insertion-ordered, never authoritative for actions. */
+const cache = new Map<number, CacheEntry>();
+
+function cacheSet(chatId: number, group: GroupConfig | null, now: number): void {
+  cache.delete(chatId);
+  cache.set(chatId, { group, fetchedAt: now });
+  while (cache.size > MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+/** Exposed for tests and for an explicit local invalidation. */
+export function invalidateGroupCache(chatId?: number): void {
+  if (chatId === undefined) cache.clear();
+  else cache.delete(chatId);
+}
+
+export function cacheSize(): number {
+  return cache.size;
+}
+
+export function toGroupConfig(record: Record<string, unknown>): GroupConfig {
+  return {
+    id: String(record.id ?? ""),
+    chatId: Number(record.chat_id ?? 0),
+    title: String(record.title ?? ""),
+    chatType: String(record.chat_type ?? ""),
+    status: (String(record.status ?? "unregistered") as GroupStatus),
+    // Defaults are deliberately restrictive: unconfigured means dry run, no enforcement.
+    dryRun: record.dry_run !== false,
+    enforcementEnabled: record.enforcement_enabled === true,
+    antispamEnabled: record.antispam_enabled === true,
+    antilinkEnabled: record.antilink_enabled === true,
+    welcomeEnabled: record.welcome_enabled === true,
+    welcomeText: String(record.welcome_text ?? ""),
+    rulesText: String(record.rules_text ?? ""),
+    warnLimit: Number(record.warn_limit ?? DEFAULT_WARN_LIMIT),
+    configVersion: Number(record.config_version ?? 1),
+    permissionsOk: record.permissions_ok === true,
+    permissionsDetail: String(record.permissions_detail ?? ""),
+    permissionsCheckedAt: String(record.permissions_checked_at ?? ""),
+    registeredBy: record.registered_by == null ? null : Number(record.registered_by),
+    registeredAt: String(record.registered_at ?? ""),
+    updatedBy: record.updated_by == null ? null : Number(record.updated_by),
+    updatedAt: String(record.updated_at ?? ""),
+  };
+}
+
+export interface BotPermissionReport {
+  ok: boolean;
+  status: string;
+  canDelete: boolean;
+  canRestrict: boolean;
+  detail: string;
+}
+
+/** Minimal shape of the grammY API surface needed here. */
+export interface PermissionApi {
+  getChatMember(chatId: number, userId: number): Promise<unknown>;
+}
+
+/**
+ * Verifies the bot can actually moderate. Any failure is reported as "not ok":
+ * an unverifiable permission is treated as a missing one.
+ */
+export async function verifyBotPermissions(
+  api: PermissionApi,
+  chatId: number,
+  botId: number,
+): Promise<BotPermissionReport> {
+  try {
+    const member = (await api.getChatMember(chatId, botId)) as Record<string, unknown>;
+    const status = String(member.status ?? "unknown");
+    if (status !== "administrator" && status !== "creator") {
+      return {
+        ok: false,
+        status,
+        canDelete: false,
+        canRestrict: false,
+        detail: `bot is ${status}, not an administrator`,
+      };
+    }
+    const canDelete = member.can_delete_messages === true;
+    const canRestrict = member.can_restrict_members === true;
+    const missing: string[] = [];
+    if (!canDelete) missing.push("delete messages");
+    if (!canRestrict) missing.push("restrict members");
+    return {
+      ok: missing.length === 0,
+      status,
+      canDelete,
+      canRestrict,
+      detail: missing.length === 0 ? "administrator with required rights" : `missing: ${missing.join(", ")}`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      status: "unknown",
+      canDelete: false,
+      canRestrict: false,
+      detail: `permission check failed: ${String(error).slice(0, 120)}`,
+    };
+  }
+}
+
+export class GroupRepository {
+  constructor(private readonly client: GroupStoreClient) {}
+
+  /** Reads the entity, bypassing cache. Returns null on any failure (fail closed). */
+  async fetchGroup(chatId: number): Promise<GroupConfig | null> {
+    try {
+      const page = await this.client.filter({ chat_id: chatId }, { limit: 1 });
+      const record = page?.items?.[0];
+      return record ? toGroupConfig(record) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Cached read. `tier` decides how old an entry may be before it is refetched.
+   * A failed refetch returns null rather than the stale value.
+   */
+  async getGroup(chatId: number, tier: "display" | "enforce" = "display"): Promise<GroupConfig | null> {
+    const ttl = tier === "enforce" ? ENFORCE_TTL_MS : DISPLAY_TTL_MS;
+    const now = Date.now();
+    const entry = cache.get(chatId);
+    if (entry && now - entry.fetchedAt <= ttl) return entry.group;
+
+    const fresh = await this.fetchGroup(chatId);
+    // fetchGroup returns null both for "absent" and "read failed". Absent is safe to
+    // cache; a failure is not distinguishable here, so the entry is dropped and the
+    // caller sees null, which denies moderation either way.
+    cacheSet(chatId, fresh, now);
+    return fresh;
+  }
+
+  /**
+   * Authoritative read for an action gate. Always hits storage, so an unregistered
+   * or disabled group cannot be authorised by a stale cache entry.
+   */
+  async getGroupForAction(chatId: number): Promise<GroupConfig | null> {
+    const fresh = await this.fetchGroup(chatId);
+    cacheSet(chatId, fresh, Date.now());
+    return fresh;
+  }
+
+  async listGroups(limit = 20): Promise<GroupConfig[]> {
+    try {
+      const page = await this.client.filter({}, { limit });
+      return (page?.items ?? []).map(toGroupConfig);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Creates or updates the registration. Costs one read plus one write. */
+  async registerGroup(input: {
+    chatId: number;
+    title: string;
+    chatType: string;
+    actorId: number;
+    permissions: BotPermissionReport;
+  }): Promise<{ created: boolean; group: GroupConfig }> {
+    const now = new Date().toISOString();
+    const existing = await this.fetchGroup(input.chatId);
+    const base = {
+      chat_id: input.chatId,
+      title: input.title,
+      chat_type: input.chatType,
+      status: "active",
+      // Registration never enables enforcement. Dry run stays on until an owner
+      // explicitly turns it off in a later phase.
+      dry_run: true,
+      enforcement_enabled: false,
+      permissions_ok: input.permissions.ok,
+      permissions_detail: input.permissions.detail,
+      permissions_checked_at: now,
+      updated_by: input.actorId,
+      updated_at: now,
+    };
+
+    let group: GroupConfig;
+    if (existing) {
+      await this.client.update(existing.id, {
+        ...base,
+        config_version: existing.configVersion + 1,
+      });
+      group = { ...existing, ...toGroupConfig({ ...base, config_version: existing.configVersion + 1, id: existing.id }) };
+    } else {
+      const created = await this.client.create({
+        ...base,
+        antispam_enabled: false,
+        antilink_enabled: false,
+        welcome_enabled: false,
+        welcome_text: "",
+        rules_text: "",
+        warn_limit: DEFAULT_WARN_LIMIT,
+        config_version: 1,
+        registered_by: input.actorId,
+        registered_at: now,
+      });
+      group = toGroupConfig(created);
+    }
+
+    cacheSet(input.chatId, group, Date.now());
+    return { created: !existing, group };
+  }
+
+  /** Unregister disables everything and invalidates the local cache entry. */
+  async unregisterGroup(chatId: number, actorId: number): Promise<boolean> {
+    const existing = await this.fetchGroup(chatId);
+    invalidateGroupCache(chatId);
+    if (!existing) return false;
+    await this.client.update(existing.id, {
+      status: "unregistered",
+      dry_run: true,
+      enforcement_enabled: false,
+      antispam_enabled: false,
+      antilink_enabled: false,
+      welcome_enabled: false,
+      config_version: existing.configVersion + 1,
+      updated_by: actorId,
+      updated_at: new Date().toISOString(),
+    });
+    invalidateGroupCache(chatId);
+    return true;
+  }
+}

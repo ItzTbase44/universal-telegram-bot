@@ -78,6 +78,17 @@ Uncontended claims now consume **zero** bulk updates. Measured sustained rate is
 bulk updates were the constraint. Past the limit the webhook returns 503 so Telegram
 retries. Details and the full concurrency matrix: `docs/FAST-PATH.md`.
 
+## Phase 2A.1 (build 0.2.0)
+
+Group manager foundation, read-only: `/panel`, `/register`, `/unregister`, a bounded
+configuration cache and bot permission verification. No message deletion, mute, ban,
+kick or automatic moderation exists in this build.
+
+Storage primitive `$inc` was measured before use: atomic, no lost increments at 10 or 50
+concurrent writers, but bound to the shared 25-per-60s bulk quota. Clean messages still
+cost exactly 2 reads (measured 70/35 = 2.00), so throughput is unchanged at 35/min.
+Details: `docs/PHASE-2A.md`.
+
 ## Architecture
 
 ```

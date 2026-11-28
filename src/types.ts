@@ -2,6 +2,7 @@ import type { Composer, Context } from "grammy/web";
 import type { AppConfig } from "./config";
 import type { Logger } from "./lib/logger";
 import type { BuildInfo } from "./version";
+import type { GroupRepository } from "./lib/groups";
 
 export type FeaturePhase = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -18,11 +19,27 @@ export interface AuditEvent {
 
 export type AuditSink = (event: AuditEvent) => Promise<void>;
 
+export interface ModerationAuditEntry {
+  chatId: number | null;
+  actorId: number | null;
+  targetId: number | null;
+  action: string;
+  outcome: "allowed" | "denied" | "error";
+  dryRun: boolean;
+  reason?: string;
+}
+
+export type ModerationAuditSink = (entry: ModerationAuditEntry) => Promise<void>;
+
 export interface BotDeps {
   config: AppConfig;
   audit: AuditSink;
   log: Logger;
   build: BuildInfo;
+  /** Group configuration store. Rebound per request by the webhook entry. */
+  groups: GroupRepository;
+  /** Durable moderation/config audit trail. Never receives secrets or message text. */
+  moderationAudit: ModerationAuditSink;
 }
 
 export interface FeatureModule {

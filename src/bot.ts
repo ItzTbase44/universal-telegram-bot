@@ -1,4 +1,4 @@
-import { Bot } from "grammy";
+import { Bot } from "grammy/web";
 import type { BotFullInfo } from "grammy/types";
 import { registerCommands } from "./commands";
 import { FEATURES } from "./features/registry";

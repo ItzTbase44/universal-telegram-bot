@@ -1,4 +1,4 @@
-import type { Composer, Context } from "grammy";
+import type { Composer, Context } from "grammy/web";
 import type { AppConfig } from "./config";
 import type { Logger } from "./lib/logger";
 import type { BuildInfo } from "./version";

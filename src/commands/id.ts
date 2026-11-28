@@ -1,4 +1,4 @@
-import type { Composer, Context } from "grammy";
+import type { Composer, Context } from "grammy/web";
 import { chatKind, userRef } from "../lib/telegram";
 import type { BotDeps } from "../types";
 

@@ -1,4 +1,4 @@
-import type { Composer, Context } from "grammy";
+import type { Composer, Context } from "grammy/web";
 import { missingConfig } from "../config";
 import type { BotDeps } from "../types";
 

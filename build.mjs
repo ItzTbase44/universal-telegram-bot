@@ -4,7 +4,7 @@
 import { build } from "esbuild";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 
-const GRAMMY_SPECIFIER = "npm:grammy@1.48.0";
+const GRAMMY_SPECIFIER = "npm:grammy@1.48.0/web";
 const OUTFILE = "dist/telegramWebhook.js";
 
 await mkdir("dist", { recursive: true });
@@ -16,7 +16,7 @@ await build({
   format: "esm",
   platform: "neutral",
   target: "es2022",
-  external: ["grammy"],
+  external: ["grammy", "grammy/web"],
   legalComments: "none",
   logLevel: "warning",
 });
@@ -25,8 +25,10 @@ let code = await readFile(OUTFILE, "utf8");
 const before = code;
 
 // Deno resolves npm packages through the npm: scheme, not bare specifiers.
+// grammY is pinned to its web build on purpose: the Node build pulls CJS
+// abort-controller and node-fetch shims that do not load in this runtime.
+code = code.replace(/(from\s*)"grammy\/web"/g, `$1"${GRAMMY_SPECIFIER}"`);
 code = code.replace(/(from\s*)"grammy"/g, `$1"${GRAMMY_SPECIFIER}"`);
-code = code.replace(/(from\s*)"grammy\/([^"]+)"/g, `$1"${GRAMMY_SPECIFIER}/$2"`);
 
 if (code === before) {
   throw new Error("Build guard: no grammy import was rewritten. Refusing to emit a bundle Deno cannot resolve.");

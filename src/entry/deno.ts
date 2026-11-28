@@ -15,6 +15,22 @@ const missing = missingConfig(config);
 
 let bot: ReturnType<typeof createBot> | null = null;
 
+// Telegram retries an update when it does not receive a 2xx. Track recent update
+// ids so a retry is acknowledged without running the handlers a second time.
+const DEDUPE_TTL_MS = 10 * 60 * 1000;
+const seenUpdates = new Map<number, number>();
+
+function isDuplicateUpdate(updateId: number | undefined): boolean {
+  if (updateId === undefined) return false;
+  const now = Date.now();
+  for (const [id, seenAt] of seenUpdates) {
+    if (now - seenAt > DEDUPE_TTL_MS) seenUpdates.delete(id);
+  }
+  if (seenUpdates.has(updateId)) return true;
+  seenUpdates.set(updateId, now);
+  return false;
+}
+
 // Phase 1 writes the audit trail to structured logs. Persisting it to a Base44
 // entity lands with the storage step, behind this same sink signature.
 const audit = async (event: AuditEvent): Promise<void> => {
@@ -66,6 +82,17 @@ Deno.serve(async (req) => {
     bot = createBot(deps);
   }
 
+  // grammY 1.48 does not initialise itself inside handleUpdate, so do it here.
+  // A transient getMe failure should let Telegram retry, unlike a handler error.
+  if (!bot.isInited()) {
+    try {
+      await bot.init();
+    } catch (error) {
+      log.error("bot init failed", { error: String(error) });
+      return json({ ok: false, error: "bot_init_failed" }, 503);
+    }
+  }
+
   let update: unknown;
   try {
     update = await req.json();
@@ -73,11 +100,22 @@ Deno.serve(async (req) => {
     return json({ ok: false, error: "invalid_json" }, 400);
   }
 
+  const updateId = (update as { update_id?: number }).update_id;
+  if (isDuplicateUpdate(updateId)) {
+    log.info("duplicate update acknowledged", { update_id: updateId });
+    return json({ ok: true, duplicate: true });
+  }
+
   try {
     await bot.handleUpdate(update as never);
   } catch (error) {
-    log.error("handleUpdate threw", { error: String(error) });
-    return json({ ok: false, error: "handler_failed" }, 500);
+    // Acknowledged on purpose: a 5xx response makes Telegram redeliver the same
+    // update indefinitely, which turns one bad update into a retry storm.
+    log.error("handleUpdate threw, acknowledging to stop redelivery", {
+      error: String(error),
+      update_id: updateId,
+    });
+    return json({ ok: true, handled: false });
   }
 
   return json({ ok: true });

@@ -1,4 +1,4 @@
-import type { MiddlewareFn } from "grammy";
+import type { MiddlewareFn } from "grammy/web";
 import { commandName, isCommandText } from "../lib/telegram";
 import type { AuditEvent, BotDeps } from "../types";
 

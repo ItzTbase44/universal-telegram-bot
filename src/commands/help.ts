@@ -1,4 +1,4 @@
-import type { Composer, Context } from "grammy";
+import type { Composer, Context } from "grammy/web";
 import { FEATURES } from "../features/registry";
 import { isOwner } from "../middleware/owner";
 import type { BotDeps } from "../types";

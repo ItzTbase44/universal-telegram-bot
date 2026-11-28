@@ -1,4 +1,4 @@
-import type { MiddlewareFn } from "grammy";
+import type { MiddlewareFn } from "grammy/web";
 import type { BotDeps } from "../types";
 import { buildEvent, safeAudit } from "./audit";
 

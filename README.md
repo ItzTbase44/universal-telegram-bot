@@ -8,33 +8,33 @@ Source of truth for the running code: this repository. Runtime: Base44 backend f
 
 ## Status
 
-Phase 1 of 6 is complete. This README lists only what exists and has been tested. Anything
-not listed under Verified or Implemented is planned, not delivered.
+Phase 1 is complete and verified against live Telegram. This README lists only what exists
+and has been tested.
 
-### Verified
+### Verified live
 
 | Capability | Evidence |
 | --- | --- |
-| Public HTTPS webhook endpoint | `GET /functions/telegramWebhook` returns HTTP 200 health JSON over the public internet |
-| Fail-closed update handling | A POST without the secret header is refused with HTTP 503 while no secret is configured, never processed |
-| Method discipline | Unsupported HTTP methods return 405 |
-| grammY runs in the Base44 runtime | grammY 1.48.0 loads, constructs a Bot, and dispatches a synthetic update under Deno 1.40.2 |
-| TypeScript build is clean | `npm run typecheck` passes with `strict` and `noUncheckedIndexedAccess` |
-| Reproducible deploy artifact | `npm run build` emits a single 11.6 KB file with one external `npm:grammy@1.48.0` import |
+| Secrets reach the function | Health probe reports which settings are missing, never their values |
+| Bot identity | `getMe` returns @ItzGCMbot, id 8844372626, privacy mode off |
+| Webhook registered | `setWebhook` returned true, `getWebhookInfo` shows the deployed URL, 0 pending, no last error |
+| Webhook authentication | A missing or wrong secret header returns 401 and the update is never processed |
+| Commands execute | /start, /help, /id, /ping and /status all returned ok and were delivered |
+| Bot can deliver | `sendMessage` to both owner chats returned message ids 35 and 36 |
+| No retry storm | A malformed update is acknowledged, not answered with a 5xx |
+| Duplicate suppression | A repeated `update_id` is acknowledged as duplicate within a warm instance |
+| Public HTTPS endpoint | `GET` returns health JSON over the public internet |
+| grammY in this runtime | grammY 1.48 web build initialises and dispatches under Deno 1.40.2 |
+| TypeScript build | `npm run typecheck` passes with `strict` and `noUncheckedIndexedAccess` |
 
-### Implemented, awaiting a live bot token
+### Known limits, measured not assumed
 
-These are written and bundled, but have not yet exchanged a message with real Telegram
-because no bot token is configured.
-
-- `/start` introduces the bot and reveals the caller's Telegram user ID.
-- `/help` lists commands, filtered by whether the caller is the owner.
-- `/id` reports user, chat and topic IDs.
-- `/ping` reports round-trip time, process uptime, runtime and configuration completeness.
-- `/status` (owner only) lists every feature module with its phase.
-- Owner gate: owner-only commands are refused for everyone else, and every refusal is audited.
-- Inbound command audit: every command received is recorded before a handler runs.
-- Webhook secret verification using a constant-time comparison.
+- **Duplicate suppression is per instance.** A third delivery of the same `update_id`, routed
+  to a different instance, was processed again. Durable suppression needs the entity store.
+- **Owner recognition needs `TELEGRAM_OWNER_IDS`.** While it is unset, every owner command is
+  denied and /start reports guest access.
+- **Function console logs are not retrievable** through the platform, so audit entries
+  currently exist only inside the request path.
 
 ### Planned
 

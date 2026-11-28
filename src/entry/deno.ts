@@ -1,10 +1,12 @@
 // Base44 backend function entry point.
-// Telegram calls this URL on every update, so it must answer fast and must
-// reject anything that does not carry the webhook secret header.
+// Telegram calls this URL on every update, so it must answer fast, reject anything
+// without the webhook secret, and claim each update durably before doing any work.
+import { createClientFromRequest } from "@base44/sdk";
 import { createBot } from "../bot";
 import { loadConfig, missingConfig } from "../config";
 import { createLogger } from "../lib/logger";
-import { timingSafeEqual } from "../lib/telegram";
+import { commandName, timingSafeEqual } from "../lib/telegram";
+import { type EntityClient, UpdateClaimStore } from "../lib/updates";
 import type { AuditEvent, BotDeps } from "../types";
 import { BUILD_INFO } from "../version";
 
@@ -15,24 +17,8 @@ const missing = missingConfig(config);
 
 let bot: ReturnType<typeof createBot> | null = null;
 
-// Telegram retries an update when it does not receive a 2xx. Track recent update
-// ids so a retry is acknowledged without running the handlers a second time.
-const DEDUPE_TTL_MS = 10 * 60 * 1000;
-const seenUpdates = new Map<number, number>();
-
-function isDuplicateUpdate(updateId: number | undefined): boolean {
-  if (updateId === undefined) return false;
-  const now = Date.now();
-  for (const [id, seenAt] of seenUpdates) {
-    if (now - seenAt > DEDUPE_TTL_MS) seenUpdates.delete(id);
-  }
-  if (seenUpdates.has(updateId)) return true;
-  seenUpdates.set(updateId, now);
-  return false;
-}
-
-// Phase 1 writes the audit trail to structured logs. Persisting it to a Base44
-// entity lands with the storage step, behind this same sink signature.
+// Audit trail lives in the TelegramUpdate entity written by the claim store.
+// Console lines remain a secondary signal and never contain secrets.
 const audit = async (event: AuditEvent): Promise<void> => {
   log.info("audit", { ...event });
 };
@@ -46,15 +32,58 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+interface UpdateMeta {
+  chatId: number | null;
+  chatType: string | null;
+  actorId: number | null;
+  kind: string;
+  command: string | null;
+}
+
+function readUpdateMeta(update: Record<string, unknown>): UpdateMeta {
+  const message = (update.message ??
+    update.edited_message ??
+    update.channel_post ??
+    (update.callback_query as Record<string, unknown> | undefined)?.message) as
+    | Record<string, unknown>
+    | undefined;
+  const chat = message?.chat as Record<string, unknown> | undefined;
+  const callback = update.callback_query as Record<string, unknown> | undefined;
+  const from = (callback?.from ?? message?.from) as Record<string, unknown> | undefined;
+  const text = typeof message?.text === "string" ? message.text : undefined;
+
+  const kind = update.message
+    ? "message"
+    : update.edited_message
+      ? "edited_message"
+      : update.channel_post
+        ? "channel_post"
+        : update.callback_query
+          ? "callback_query"
+          : update.chat_member
+            ? "chat_member"
+            : update.my_chat_member
+              ? "my_chat_member"
+              : "other";
+
+  return {
+    chatId: typeof chat?.id === "number" ? chat.id : null,
+    chatType: typeof chat?.type === "string" ? chat.type : null,
+    actorId: typeof from?.id === "number" ? from.id : null,
+    kind,
+    command: text ? commandName(text) : null,
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "GET") {
-    // Health probe. Never reports token or secret values.
     return json({
       ok: missing.length === 0,
       service: SERVICE,
       build: BUILD_INFO,
       runtime: config.runtime,
       owners_configured: config.ownerIds.length,
+      dedupe: "durable_entity_cas",
       missing,
     });
   }
@@ -74,49 +103,72 @@ Deno.serve(async (req) => {
     return json({ ok: false, error: "unauthorized" }, 401);
   }
 
+  let update: Record<string, unknown>;
+  try {
+    update = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return json({ ok: false, error: "invalid_json" }, 400);
+  }
+
+  const updateId = typeof update.update_id === "number" ? update.update_id : null;
+  if (updateId === null) {
+    return json({ ok: false, error: "missing_update_id" }, 400);
+  }
+
+  // Durable claim. Never in-memory: the entity is the only source of truth.
+  const claimToken = crypto.randomUUID();
+  const store = new UpdateClaimStore(
+    createClientFromRequest(req).asServiceRole.entities.TelegramUpdate as unknown as EntityClient,
+  );
+  const meta = readUpdateMeta(update);
+  const claim = await store.claim({
+    updateId,
+    claimToken,
+    chatId: meta.chatId,
+    chatType: meta.chatType,
+    actorId: meta.actorId,
+    updateKind: meta.kind,
+    command: meta.command,
+  });
+
+  if (claim.outcome === "unavailable") {
+    // Fail closed: processing without a durable claim would risk a duplicate send.
+    log.error("claim store unavailable, refusing update", { update_id: updateId, reason: claim.reason });
+    return json({ ok: false, error: "claim_store_unavailable", reason: claim.reason }, 503);
+  }
+
+  if (claim.outcome === "duplicate") {
+    return json({ ok: true, duplicate: true, update_id: updateId });
+  }
+
   if (!bot) {
     if (!config.botToken) {
+      await store.release(claim.recordId ?? "");
       log.error("bot token is not configured, refusing updates");
       return json({ ok: false, error: "bot_token_not_configured" }, 503);
     }
     bot = createBot(deps);
   }
 
-  // grammY 1.48 does not initialise itself inside handleUpdate, so do it here.
-  // A transient getMe failure should let Telegram retry, unlike a handler error.
   if (!bot.isInited()) {
     try {
       await bot.init();
     } catch (error) {
-      log.error("bot init failed", { error: String(error) });
+      // Release so the Telegram retry can claim it again.
+      await store.release(claim.recordId ?? "");
+      log.error("bot init failed, released claim", { error: String(error), update_id: updateId });
       return json({ ok: false, error: "bot_init_failed" }, 503);
     }
   }
 
-  let update: unknown;
-  try {
-    update = await req.json();
-  } catch {
-    return json({ ok: false, error: "invalid_json" }, 400);
-  }
-
-  const updateId = (update as { update_id?: number }).update_id;
-  if (isDuplicateUpdate(updateId)) {
-    log.info("duplicate update acknowledged", { update_id: updateId });
-    return json({ ok: true, duplicate: true });
-  }
-
   try {
     await bot.handleUpdate(update as never);
+    await store.finish(claim.recordId ?? "", "done");
+    return json({ ok: true, claimed: true, update_id: updateId, attempts: claim.attempts });
   } catch (error) {
-    // Acknowledged on purpose: a 5xx response makes Telegram redeliver the same
-    // update indefinitely, which turns one bad update into a retry storm.
-    log.error("handleUpdate threw, acknowledging to stop redelivery", {
-      error: String(error),
-      update_id: updateId,
-    });
-    return json({ ok: true, handled: false });
+    // Acknowledged on purpose: a 5xx would make Telegram redeliver a broken update.
+    await store.finish(claim.recordId ?? "", "failed", String(error));
+    log.error("handleUpdate threw, acknowledging", { error: String(error), update_id: updateId });
+    return json({ ok: true, handled: false, update_id: updateId });
   }
-
-  return json({ ok: true });
 });

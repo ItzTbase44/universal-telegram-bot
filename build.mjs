@@ -16,8 +16,11 @@ await build({
   format: "esm",
   platform: "neutral",
   target: "es2022",
-  external: ["grammy", "grammy/web"],
+  external: ["grammy", "grammy/web", "@base44/sdk"],
   legalComments: "none",
+  // The deployed artifact is minified so it fits the function editor and deploys
+  // cheaply; the readable source of truth is src/ in this repository.
+  minify: process.env.MINIFY === "1",
   logLevel: "warning",
 });
 
@@ -29,6 +32,9 @@ const before = code;
 // abort-controller and node-fetch shims that do not load in this runtime.
 code = code.replace(/(from\s*)"grammy\/web"/g, `$1"${GRAMMY_SPECIFIER}"`);
 code = code.replace(/(from\s*)"grammy"/g, `$1"${GRAMMY_SPECIFIER}"`);
+
+// The Base44 SDK is supplied by the platform runtime, not bundled.
+code = code.replace(/(from\s*)"@base44\/sdk"/g, '$1"npm:@base44/sdk@0.8.63"');
 
 if (code === before) {
   throw new Error("Build guard: no grammy import was rewritten. Refusing to emit a bundle Deno cannot resolve.");

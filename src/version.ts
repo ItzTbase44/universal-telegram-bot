@@ -4,6 +4,6 @@ export interface BuildInfo {
 }
 
 export const BUILD_INFO: BuildInfo = {
-  version: "0.1.2",
+  version: "0.1.5",
   phase: 1,
 };

@@ -21,20 +21,42 @@ and has been tested.
 | Webhook authentication | A missing or wrong secret header returns 401 and the update is never processed |
 | Commands execute | /start, /help, /id, /ping and /status all returned ok and were delivered |
 | Bot can deliver | `sendMessage` to both owner chats returned message ids 35 and 36 |
-| No retry storm | A malformed update is acknowledged, not answered with a 5xx |
-| Duplicate suppression | A repeated `update_id` is acknowledged as duplicate within a warm instance |
+| Durable deduplication | 10 concurrent requests carrying one `update_id` produced exactly 1 execution and 9 duplicates |
+| Replay of a finished update | Returns duplicate and never re-runs |
+| Distinct updates unaffected | Separate `update_id` values each processed normally |
+| Retention cleanup | A record past `expires_at` was deleted; a future-dated record was kept |
+| Audit records | Store only update id, state, random claim token, chat and command. No token or secret |
 | Public HTTPS endpoint | `GET` returns health JSON over the public internet |
 | grammY in this runtime | grammY 1.48 web build initialises and dispatches under Deno 1.40.2 |
 | TypeScript build | `npm run typecheck` passes with `strict` and `noUncheckedIndexedAccess` |
 
+### Storage guarantees, measured
+
+The dedupe store is the `TelegramUpdate` entity. What it does and does not guarantee
+was established by probe, not assumption:
+
+- **No uniqueness constraint.** 10 parallel creates with the same `update_id` all persisted.
+- **No client-supplied ids.** An id passed on create is ignored, so insert cannot act as a key.
+- **Bulk update is atomic.** 10 parallel conditional updates on one record produced exactly
+  one `updated: 1` and nine `updated: 0`. This is the claim primitive.
+- **Bulk update is rate limited** to 25 calls per 60s per caller. This caps sustained
+  throughput at roughly 25 updates a minute; beyond that the function returns 503 and
+  Telegram retries. Single update, create and reads showed no limit at 40 to 60 calls,
+  so all bookkeeping after the claim avoids the bulk call.
+- **Arbitration alone is not safe.** Electing a winner from create plus read, with no
+  atomic step, produced 2 executions out of 12 concurrent requests. It was rejected.
+
+Guarantee: at most one execution per update while a claim is live, with explicit recovery
+after the 120 second lease expires. Not exactly-once across a crash mid-processing.
+
 ### Known limits, measured not assumed
 
-- **Duplicate suppression is per instance.** A third delivery of the same `update_id`, routed
-  to a different instance, was processed again. Durable suppression needs the entity store.
-- **Owner recognition needs `TELEGRAM_OWNER_IDS`.** While it is unset, every owner command is
-  denied and /start reports guest access.
-- **Function console logs are not retrievable** through the platform, so audit entries
-  currently exist only inside the request path.
+- **Throughput ceiling.** 25 bulk updates per 60s per caller, about 25 updates a minute.
+  Exceeding it returns 503 so Telegram retries rather than risking a double send.
+- **Crash recovery is at-least-once.** A claim interrupted mid-processing is retried after
+  its lease expires, so that update can run twice. This is deliberate.
+- **Function console logs are not retrievable** through the platform, so the audit trail
+  lives in the entity, not in logs.
 
 ### Planned
 

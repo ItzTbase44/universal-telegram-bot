@@ -65,6 +65,19 @@ messages, broadcast management, AI assistant, persistent audit storage and healt
 monitoring are declared as modules in `src/features/` with the phase that delivers each.
 They are not implemented yet and no command for them exists.
 
+## Throughput (measured, build 0.1.7)
+
+| Operation | Limit per caller per 60s |
+|---|---|
+| `entity_list` | 70 |
+| `entity_create` | 80 |
+| `entity_update_bulk` | 25 |
+
+Uncontended claims now consume **zero** bulk updates. Measured sustained rate is
+**35 updates per minute**, set by the read limit at two reads per claim, up from 25 when
+bulk updates were the constraint. Past the limit the webhook returns 503 so Telegram
+retries. Details and the full concurrency matrix: `docs/FAST-PATH.md`.
+
 ## Architecture
 
 ```

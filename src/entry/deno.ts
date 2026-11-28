@@ -81,6 +81,7 @@ Deno.serve(async (req) => {
       ok: missing.length === 0,
       service: SERVICE,
       build: BUILD_INFO,
+      source_hash: BUILD_INFO.sourceHash,
       runtime: config.runtime,
       owners_configured: config.ownerIds.length,
       dedupe: "durable_entity_cas",

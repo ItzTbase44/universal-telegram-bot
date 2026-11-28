@@ -5,6 +5,12 @@ deployed, and the live bot does not expose it.
 
 ## Unreleased — build 1.0.0 (source only)
 
+### Phase 6 — advanced group manager
+`/groupinfo`, `/admins`, `/settings`, `/groupstats`, `/setlang`. Live Telegram reads for
+group data, per-group language, grantable roles limited to group_admin/moderator/trusted
+(owner is never grantable), a shared callback authorisation function, and honest
+statistics that mark truncated counts unverified. 46 tests.
+
 ### Phase 5 — welcome, goodbye and rules
 Welcome and goodbye templates with validated variables, safe HTML escaping, single-pass
 substitution, username fallback, optional Rules button and join-message cleanup, plus

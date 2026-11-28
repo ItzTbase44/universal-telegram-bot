@@ -9,6 +9,7 @@ import { filtersFeature } from "./filters";
 import { groupsFeature } from "./groups";
 import { moderationFeature } from "./moderation";
 import { welcomeFeature } from "./welcome";
+import { groupManagerFeature } from "./groupmanager";
 import { healthFeature } from "./health";
 import { scheduledFeature } from "./scheduled";
 import { securityFeature } from "./security";
@@ -20,6 +21,7 @@ export const FEATURES: FeatureModule[] = [
   filtersFeature,
   moderationFeature,
   welcomeFeature,
+  groupManagerFeature,
   channelsFeature,
   forwardingFeature,
   automationFeature,

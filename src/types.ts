@@ -10,6 +10,8 @@ import type { RestrictionRepository } from "./lib/restrictions";
 import type { ModerationLogRepository } from "./lib/moderation-log";
 import type { AppealRepository } from "./lib/appeals";
 import type { WelcomeEventRepository } from "./lib/welcome-events";
+import type { AdminRoleRepository } from "./lib/adminroles";
+import type { StatsClients } from "./lib/groupstats";
 
 export type FeaturePhase = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -104,6 +106,10 @@ export interface BotDeps {
   appeals: AppealRepository;
   /** Welcome and goodbye delivery log. */
   welcomeEvents: WelcomeEventRepository;
+  /** Bot-side administrative roles, never a substitute for Telegram verification. */
+  adminRoles: AdminRoleRepository;
+  /** Bounded counters used by /groupstats. */
+  statsClients: StatsClients;
 }
 
 export interface FeatureModule {

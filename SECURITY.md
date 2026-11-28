@@ -12,6 +12,13 @@ Moderation refuses to target: the actor themselves, any bot, the owner, an unver
 member, or a group administrator without an explicit owner override. Owners are exempt
 from automated judgement.
 
+## Callback authorisation
+
+Every inline button carries its chat id. `authorizeCallback` refuses when the callback
+chat differs from the current chat, when the actor's Telegram status cannot be read, or
+when the group is unregistered. Owner exemption applies only after the chat check, so a
+forged button is refused even for an owner.
+
 ## Fail closed
 
 - A failed configuration read returns nothing and is never served stale.

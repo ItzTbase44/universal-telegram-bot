@@ -52,6 +52,11 @@ export interface GroupConfig {
   goodbyeText: string;
   welcomeCleanup: boolean;
   welcomeRulesButton: boolean;
+  language: "en" | "bn";
+  description: string;
+  memberCount: number;
+  memberCountAt: string;
+  notificationsEnabled: boolean;
   antilinkEnabled: boolean;
   welcomeEnabled: boolean;
   welcomeText: string;
@@ -199,6 +204,11 @@ export function toGroupConfig(record: Record<string, unknown>): GroupConfig {
     goodbyeText: String(record.goodbye_text ?? ""),
     welcomeCleanup: record.welcome_cleanup === true,
     welcomeRulesButton: record.welcome_rules_button === true,
+    language: String(record.language ?? "").trim().toLowerCase() === "bn" ? "bn" : "en",
+    description: String(record.description ?? ""),
+    memberCount: num(record.member_count, 0),
+    memberCountAt: String(record.member_count_at ?? ""),
+    notificationsEnabled: record.notifications_enabled !== false,
     antilinkEnabled: record.antilink_enabled === true,
     welcomeEnabled: record.welcome_enabled === true,
     welcomeText: String(record.welcome_text ?? ""),

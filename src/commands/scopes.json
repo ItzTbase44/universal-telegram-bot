@@ -28,7 +28,12 @@
     "appeals",
     "welcome",
     "goodbye",
-    "setrules"
+    "setrules",
+    "groupinfo",
+    "admins",
+    "settings",
+    "groupstats",
+    "setlang"
   ],
   "ownerGroup": [
     "register",

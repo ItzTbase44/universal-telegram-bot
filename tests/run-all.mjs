@@ -4,6 +4,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
 const MODULES = [
+  ["i18n", "src/lib/i18n.ts"],
+  ["groupstats", "src/lib/groupstats.ts"],
+  ["adminroles", "src/lib/adminroles.ts"],
+  ["callbackauth", "src/lib/callbackauth.ts"],
   ["template", "src/modules/welcome/template.ts"],
   ["plan", "src/modules/moderation/plan.ts"],
   ["duration", "src/modules/moderation/duration.ts"],
@@ -18,6 +22,7 @@ const MODULES = [
 ];
 
 const SUITES = [
+  "tests/groupmanager.test.mjs",
   "tests/welcome.test.mjs",
   "tests/moderation.test.mjs",
   "tests/filters.test.mjs",

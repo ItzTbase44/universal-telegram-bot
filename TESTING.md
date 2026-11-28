@@ -21,6 +21,7 @@ node tests/welcome.test.mjs
 
 | Suite | Tests | What it proves |
 |---|---|---|
+| groupmanager | 46 | live-versus-stored reads, statistics honesty, roles, callback forgery |
 | moderation | 62 | decision matrix, protections, dry run, idempotency, concurrency, expiry |
 | filters | 64 | URL parsing, domain matching, regex refusal, policy paths |
 | welcome | 25 | template validation, escaping, fallback, single-pass substitution |

@@ -39,6 +39,10 @@ and none is claimed.
   still run the unmute or unban.
 - **Welcome:** plain text templates only.
 
+- **Group statistics** cap at 200 rows per source and mark the result unverified when
+  truncated. Message volume is not reported at all, because no reliable source exists.
+- **Language** covers the Phase 6 screens only. Other commands are English.
+
 ## Caches
 
 Configuration caches have no cross-isolate invalidation. A stale entry can cause a late

@@ -133,6 +133,13 @@ Validated templates with safe escaping and single-pass substitution, username fa
 an optional Rules button, join-message cleanup and `/setrules`. Off until an administrator
 enables them. Details: `docs/PHASE-5-WELCOME.md`.
 
+## Phase 6 — advanced group manager
+
+`/groupinfo`, `/admins`, `/settings`, `/groupstats`, `/setlang`. Telegram is the source of
+truth for group data; stored values appear only when a live read fails. Statistics are
+bounded reads and are marked unverified when truncated. Details:
+`docs/PHASE-6-GROUPMANAGER.md`.
+
 ## Architecture
 
 ```

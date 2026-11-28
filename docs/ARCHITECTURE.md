@@ -87,3 +87,11 @@ Storage arrives with the phase that needs it. Planned entities:
 - Owner identity is an explicit numeric allowlist in secrets, never inferred from a first
   message. An empty allowlist denies everyone rather than granting the first caller.
 - Nothing secret is committed. The repository holds code and documentation only.
+
+## Phase 6 modules
+
+`lib/i18n.ts` (group language), `lib/groupstats.ts` (bounded counters with exactness
+flags), `lib/adminroles.ts` (bot-side roles, owner never grantable), `lib/callbackauth.ts`
+(one authorisation decision for button presses), `commands/group.ts` (the five group
+manager commands). All five commands reuse `patchConfig` and the shared staff gate.
+

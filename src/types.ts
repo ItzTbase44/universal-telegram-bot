@@ -5,6 +5,7 @@ import type { BuildInfo } from "./version";
 import type { GroupRepository } from "./lib/groups";
 import type { AuditRepository } from "./lib/audit-log";
 import type { WarningRepository } from "./lib/warnings";
+import type { FilterRepository } from "./lib/filters";
 
 export type FeaturePhase = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -51,6 +52,25 @@ export interface SpamEventSink {
   record: (entry: SpamEventRecord) => Promise<void>;
 }
 
+export interface FilterEventRecord {
+  chatId: number;
+  userId: number;
+  updateId: number;
+  messageId: number;
+  ruleKind: string;
+  ruleId: string | null;
+  mode: string;
+  action: string;
+  score: number;
+  messageLength: number;
+  matchedHash: string;
+}
+
+/** Append-only filter detections. Never receives message text. */
+export interface FilterEventSink {
+  record: (entry: FilterEventRecord) => Promise<void>;
+}
+
 export type ModerationAuditSink = (entry: ModerationAuditEntry) => Promise<void>;
 
 export interface BotDeps {
@@ -68,6 +88,10 @@ export interface BotDeps {
   moderationAudit: ModerationAuditSink;
   /** Anti-spam detection log. */
   spamEvents: SpamEventSink;
+  /** Per-group content filter rules. */
+  filters: FilterRepository;
+  /** Content filter detection log. */
+  filterEvents: FilterEventSink;
 }
 
 export interface FeatureModule {

@@ -7,6 +7,7 @@ import { registerPing } from "./ping";
 import { registerRules } from "./rules";
 import { registerStart } from "./start";
 import { registerAntiSpamCommand } from "./antispam";
+import { registerFilterCommands } from "./filters";
 import { registerWarningCommands } from "./warnings";
 
 export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
@@ -17,5 +18,6 @@ export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
   registerRules(bot, deps);
   registerWarningCommands(bot, deps);
   registerAntiSpamCommand(bot, deps);
+  registerFilterCommands(bot, deps);
   registerOwnerCommands(bot, deps);
 }

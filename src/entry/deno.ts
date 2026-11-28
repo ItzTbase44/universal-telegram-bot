@@ -10,6 +10,7 @@ import { type EntityClient, UpdateClaimStore } from "../lib/updates";
 import { GroupRepository, type GroupStoreClient } from "../lib/groups";
 import { AuditRepository, type AuditClient } from "../lib/audit-log";
 import { WarningRepository, type WarningStoreClient } from "../lib/warnings";
+import { FilterRepository, type FilterStoreClient } from "../lib/filters";
 import type { AuditEvent, BotDeps } from "../types";
 import { BUILD_INFO } from "../version";
 
@@ -39,6 +40,8 @@ const deps: BotDeps = {
   auditLog: null as unknown as AuditRepository,
   warnings: null as unknown as WarningRepository,
   spamEvents: { record: async () => {} },
+  filters: null as unknown as FilterRepository,
+  filterEvents: { record: async () => {} },
   moderationAudit: async () => undefined,
 };
 
@@ -51,6 +54,35 @@ function bindRequestEntities(request: Request): void {
   deps.warnings = new WarningRepository(
     entities.TelegramWarning as unknown as WarningStoreClient,
   );
+  deps.filters = new FilterRepository(
+    entities.TelegramFilterRule as unknown as FilterStoreClient,
+  );
+  deps.filterEvents = {
+    record: async (entry) => {
+      try {
+        await entities.TelegramFilterEvent.create({
+          chat_id: entry.chatId,
+          user_id: entry.userId,
+          update_id: entry.updateId,
+          message_id: entry.messageId,
+          rule_kind: entry.ruleKind,
+          rule_id: entry.ruleId,
+          mode: entry.mode,
+          action: entry.action,
+          score: entry.score,
+          message_length: entry.messageLength,
+          matched_hash: entry.matchedHash,
+          at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString(),
+        });
+      } catch (error) {
+        deps.log.warn("filter event write failed", {
+          rule_kind: entry.ruleKind,
+          error: String(error).slice(0, 120),
+        });
+      }
+    },
+  };
   deps.spamEvents = {
     record: async (entry) => {
       try {

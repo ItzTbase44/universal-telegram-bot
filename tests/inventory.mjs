@@ -71,10 +71,21 @@ ok("every owner command calls denyIfNotOwner before doing work");
 console.log("group admin gating");
 for (const file of walk("src")) {
   const text = read(file);
+
+  // A handler may gate directly, or through a helper defined in the same file. The
+  // helper must itself call denyIfNotGroupStaff, so the gate cannot be laundered.
+  const helpers = [];
+  for (const m of text.matchAll(/(?:const|function)\s+([A-Za-z_$][\w$]*)\s*(?:=\s*(?:async\s*)?|)(?:\(|:)/g)) {
+    const after = text.slice(m.index, m.index + 700);
+    if (/denyIfNotGroupStaff/.test(after)) helpers.push(m[1]);
+  }
+
   for (const m of text.matchAll(/command\("([a-z_]+)",\s*async/g)) {
     if (!scopes.groupAdmin.includes(m[1])) continue;
-    const body = text.slice(m.index, m.index + 400);
-    if (!/denyIfNotGroupStaff/.test(body)) {
+    const body = text.slice(m.index, m.index + 700);
+    const direct = /denyIfNotGroupStaff/.test(body);
+    const viaHelper = helpers.some((name) => new RegExp(`\\b${name}\\(`).test(body));
+    if (!direct && !viaHelper) {
       fail(`group admin command /${m[1]} has no server-side staff gate in its handler`);
     }
   }

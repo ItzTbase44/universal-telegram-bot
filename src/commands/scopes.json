@@ -12,7 +12,11 @@
     "warn",
     "warnings",
     "unwarn",
-    "antispam"
+    "antispam",
+    "filters",
+    "addfilter",
+    "removefilter",
+    "links"
   ],
   "ownerGroup": [
     "register",

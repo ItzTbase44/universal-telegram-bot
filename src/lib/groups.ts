@@ -32,6 +32,17 @@ export interface GroupConfig {
   maxPunctuationRun: number;
   maxChars: number;
   newMemberGraceSeconds: number;
+  filterMode: "off" | "dry" | "active";
+  linkPolicy: "allow" | "deny" | "allowlist";
+  blockInvites: boolean;
+  blockContacts: boolean;
+  blockForwards: boolean;
+  maxLinks: number;
+  blockStickers: boolean;
+  blockGifs: boolean;
+  blockDocuments: boolean;
+  blockPhotos: boolean;
+  blockVideos: boolean;
   antilinkEnabled: boolean;
   welcomeEnabled: boolean;
   welcomeText: string;
@@ -76,6 +87,21 @@ function num(value: unknown, fallback: number): number {
 function parseMode(value: unknown): "off" | "dry" | "active" {
   const raw = String(value ?? "").trim().toLowerCase();
   return raw === "dry" || raw === "active" ? raw : "off";
+}
+
+/**
+ * Filtering defaults to dry: it detects and logs, and can never act. Only an explicit
+ * "off" or "active" changes that, so an unreadable or missing value stays harmless.
+ */
+function parseFilterMode(value: unknown): "off" | "dry" | "active" {
+  const raw = String(value ?? "").trim().toLowerCase();
+  if (raw === "off" || raw === "active") return raw;
+  return "dry";
+}
+
+function parseLinkPolicy(value: unknown): "allow" | "deny" | "allowlist" {
+  const raw = String(value ?? "").trim().toLowerCase();
+  return raw === "deny" || raw === "allowlist" ? raw : "allow";
 }
 
 export const DEFAULT_WARN_EXPIRY_DAYS = 30;
@@ -130,6 +156,17 @@ export function toGroupConfig(record: Record<string, unknown>): GroupConfig {
     maxPunctuationRun: num(record.max_punctuation_run, 10),
     maxChars: num(record.max_chars, 4000),
     newMemberGraceSeconds: num(record.new_member_grace_seconds, 300),
+    filterMode: parseFilterMode(record.filter_mode),
+    linkPolicy: parseLinkPolicy(record.link_policy),
+    blockInvites: record.block_invites === true,
+    blockContacts: record.block_contacts === true,
+    blockForwards: record.block_forwards === true,
+    maxLinks: num(record.max_links, 3),
+    blockStickers: record.block_stickers === true,
+    blockGifs: record.block_gifs === true,
+    blockDocuments: record.block_documents === true,
+    blockPhotos: record.block_photos === true,
+    blockVideos: record.block_videos === true,
     antilinkEnabled: record.antilink_enabled === true,
     welcomeEnabled: record.welcome_enabled === true,
     welcomeText: String(record.welcome_text ?? ""),
@@ -313,6 +350,31 @@ export class GroupRepository {
   }
 
   /** Unregister disables everything and invalidates the local cache entry. */
+  /** Filter configuration patch. Single-record update, so no bulk quota is used. */
+  async updateFilterConfig(
+    chatId: number,
+    patch: Record<string, unknown>,
+    actorId: number,
+  ): Promise<GroupConfig | null> {
+    const current = await this.fetchGroup(chatId);
+    if (!current) return null;
+    const updatedAt = new Date().toISOString();
+    await this.client.update(current.id, {
+      ...patch,
+      config_version: current.configVersion + 1,
+      updated_by: actorId,
+      updated_at: updatedAt,
+    });
+    const next = toGroupConfig({
+      ...current,
+      ...patch,
+      config_version: current.configVersion + 1,
+      updated_at: updatedAt,
+    } as unknown as Record<string, unknown>);
+    cacheSet(chatId, next, Date.now());
+    return next;
+  }
+
   /** Single-record update, so this never touches the shared bulk quota. */
   async setAntispamMode(
     chatId: number,

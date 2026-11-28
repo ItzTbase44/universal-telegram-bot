@@ -113,6 +113,13 @@ inflate a count, and no bulk quota is spent. `/warn`, `/warnings` and `/unwarn` 
 owner or group-admin only and group-scoped. Enforcement does not exist yet; reaching the
 limit does nothing. Details and measured limits: `docs/WARNINGS.md`.
 
+## Phase 3 — content filters
+
+Link and domain policies, invite detection, keyword and regex rules, contact and
+forward detection, media restrictions. Regex rules are validated against catastrophic
+backtracking before they are ever compiled. No message causes an HTTP request. Details:
+`docs/PHASE-3-FILTERS.md`.
+
 ## Architecture
 
 ```

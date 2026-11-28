@@ -11,53 +11,12 @@
 import type { Composer, Context } from "grammy/web";
 import type { BotDeps } from "../../types";
 import { isGroupType } from "../../lib/telegram";
-import { isOwner } from "../../middleware/owner";
+import { isExempt } from "../../lib/exemptions";
 import { DetectionState, evaluate, strongest, type Finding } from "./detectors";
 import { policyFromGroup } from "./policy";
 
 /** Per-isolate state. Bounded, and never a source of truth for permissions. */
 const detectionState = new DetectionState();
-const staffCache = new Map<string, { staff: boolean; at: number }>();
-const STAFF_TTL_MS = 300_000;
-
-function cacheStaff(key: string, staff: boolean): void {
-  staffCache.set(key, { staff, at: Date.now() });
-  while (staffCache.size > 2000) {
-    const oldest = staffCache.keys().next().value;
-    if (oldest === undefined) break;
-    staffCache.delete(oldest);
-  }
-}
-
-/**
- * Owners are exempt from configuration, so they cost nothing to check.
- * Everyone else is verified with Telegram, cached briefly.
- * Returns null when the answer cannot be established: the caller then skips the
- * message rather than risk accusing an administrator.
- */
-async function exemption(
-  ctx: Context,
-  deps: BotDeps,
-  userId: number,
-): Promise<boolean | null> {
-  if (isOwner(deps, userId)) return true;
-  const chatId = ctx.chat?.id;
-  if (chatId === undefined) return null;
-
-  const key = `${chatId}:${userId}`;
-  const hit = staffCache.get(key);
-  if (hit && Date.now() - hit.at < STAFF_TTL_MS) return hit.staff;
-
-  try {
-    const member = await ctx.api.getChatMember(chatId, userId);
-    const staff = member.status === "administrator" || member.status === "creator";
-    cacheStaff(key, staff);
-    return staff;
-  } catch {
-    return null;
-  }
-}
-
 export function registerAntiSpam(bot: Composer<Context>, deps: BotDeps): void {
   bot.on("message", async (ctx, next) => {
     try {
@@ -87,7 +46,7 @@ export function registerAntiSpam(bot: Composer<Context>, deps: BotDeps): void {
 
       if (findings.length === 0) return next();
 
-      const exempt = await exemption(ctx, deps, message.from!.id);
+      const exempt = await isExempt(ctx, deps, message.from!.id);
       if (exempt !== false) {
         // true: staff, so exempt. null: unverifiable, so make no claim at all.
         return next();

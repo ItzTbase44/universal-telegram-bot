@@ -12,8 +12,10 @@ import type { AppealRepository } from "./lib/appeals";
 import type { WelcomeEventRepository } from "./lib/welcome-events";
 import type { AdminRoleRepository } from "./lib/adminroles";
 import type { StatsClients } from "./lib/groupstats";
+import type { ChannelRepository } from "./lib/channels";
+import type { ChannelPostRepository } from "./lib/channel-posts";
 
-export type FeaturePhase = 1 | 2 | 3 | 4 | 5 | 6;
+export type FeaturePhase = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
 export interface AuditEvent {
   actorId: number | null;
@@ -110,6 +112,10 @@ export interface BotDeps {
   adminRoles: AdminRoleRepository;
   /** Bounded counters used by /groupstats. */
   statsClients: StatsClients;
+  /** Channel configuration, isolated from group configuration. */
+  channels: ChannelRepository;
+  /** Channel post events with duplicate protection. */
+  channelPosts: ChannelPostRepository;
 }
 
 export interface FeatureModule {

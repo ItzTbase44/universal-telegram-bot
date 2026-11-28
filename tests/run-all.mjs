@@ -4,6 +4,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
 const MODULES = [
+  ["channelref", "src/lib/channelref.ts"],
+  ["capability", "src/modules/channels/capability.ts"],
+  ["channels", "src/lib/channels.ts"],
+  ["channel-posts", "src/lib/channel-posts.ts"],
   ["i18n", "src/lib/i18n.ts"],
   ["groupstats", "src/lib/groupstats.ts"],
   ["adminroles", "src/lib/adminroles.ts"],
@@ -22,6 +26,7 @@ const MODULES = [
 ];
 
 const SUITES = [
+  "tests/channel.test.mjs",
   "tests/groupmanager.test.mjs",
   "tests/welcome.test.mjs",
   "tests/moderation.test.mjs",

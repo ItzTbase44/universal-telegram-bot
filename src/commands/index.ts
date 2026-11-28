@@ -11,6 +11,7 @@ import { registerFilterCommands } from "./filters";
 import { registerModerationCommands } from "./moderation";
 import { registerWelcomeCommands } from "./welcome";
 import { registerGroupCommands } from "./group";
+import { registerChannelCommands } from "./channel";
 import { registerWarningCommands } from "./warnings";
 
 export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
@@ -25,5 +26,6 @@ export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
   registerModerationCommands(bot, deps);
   registerWelcomeCommands(bot, deps);
   registerGroupCommands(bot, deps);
+  registerChannelCommands(bot, deps);
   registerOwnerCommands(bot, deps);
 }

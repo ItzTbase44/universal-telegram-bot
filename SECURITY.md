@@ -19,6 +19,13 @@ chat differs from the current chat, when the actor's Telegram status cannot be r
 when the group is unregistered. Owner exemption applies only after the chat check, so a
 forged button is refused even for an owner.
 
+## Channel isolation
+
+Channel configuration lives in its own entities and is reachable only from owner-only
+commands. A group administrator cannot read or change channel settings, and a channel
+administrator cannot reach group settings. Registration verifies with Telegram that the
+chat is a channel and that the bot administers it before anything is stored.
+
 ## Fail closed
 
 - A failed configuration read returns nothing and is never served stale.

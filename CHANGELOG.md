@@ -5,6 +5,11 @@ deployed, and the live bot does not expose it.
 
 ## Unreleased — build 1.0.0 (source only)
 
+### Phase 7 — advanced channel manager
+Channel registration, verification, settings, isolation and post event logging. Six
+owner-only commands. **Channel post monitoring is blocked: `channel_post` is not in
+`allowed_updates` and that configuration has not been changed.** 57 tests.
+
 ### Phase 6 — advanced group manager
 `/groupinfo`, `/admins`, `/settings`, `/groupstats`, `/setlang`. Live Telegram reads for
 group data, per-group language, grantable roles limited to group_admin/moderator/trusted

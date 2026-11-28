@@ -17,6 +17,8 @@ import { AppealRepository, type AppealStoreClient } from "../lib/appeals";
 import { WelcomeEventRepository, type WelcomeEventClient } from "../lib/welcome-events";
 import { AdminRoleRepository, type AdminRoleClient } from "../lib/adminroles";
 import type { CountClient, StatsClients } from "../lib/groupstats";
+import { ChannelRepository, type ChannelStoreClient } from "../lib/channels";
+import { ChannelPostRepository, type PostStoreClient } from "../lib/channel-posts";
 import type { AuditEvent, BotDeps } from "../types";
 import { BUILD_INFO } from "../version";
 
@@ -54,6 +56,8 @@ const deps: BotDeps = {
   welcomeEvents: null as unknown as WelcomeEventRepository,
   adminRoles: null as unknown as AdminRoleRepository,
   statsClients: null as unknown as StatsClients,
+  channels: null as unknown as ChannelRepository,
+  channelPosts: null as unknown as ChannelPostRepository,
   moderationAudit: async () => undefined,
 };
 
@@ -74,6 +78,12 @@ function bindRequestEntities(request: Request): void {
   );
   deps.moderationLog = new ModerationLogRepository(
     entities.TelegramModerationEvent as unknown as ModerationLogClient,
+  );
+  deps.channels = new ChannelRepository(
+    entities.TelegramChannel as unknown as ChannelStoreClient,
+  );
+  deps.channelPosts = new ChannelPostRepository(
+    entities.TelegramChannelPostEvent as unknown as PostStoreClient,
   );
   deps.adminRoles = new AdminRoleRepository(
     entities.TelegramAdminRole as unknown as AdminRoleClient,

@@ -43,6 +43,13 @@ and none is claimed.
   truncated. Message volume is not reported at all, because no reliable source exists.
 - **Language** covers the Phase 6 screens only. Other commands are English.
 
+- **Channel post monitoring does not work in production.** `channel_post` and
+  `edited_channel_post` are absent from `allowed_updates`, and changing that is forbidden
+  without separate approval. The handlers exist and are tested with mock updates; no live
+  channel post has ever been observed.
+- **Channels** have no unique constraint, so duplicate registration prevention is a read
+  before write. A race could create two rows; reads resolve them the same way.
+
 ## Caches
 
 Configuration caches have no cross-isolate invalidation. A stale entry can cause a late

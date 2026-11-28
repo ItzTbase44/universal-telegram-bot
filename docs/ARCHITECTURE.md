@@ -95,3 +95,11 @@ flags), `lib/adminroles.ts` (bot-side roles, owner never grantable), `lib/callba
 (one authorisation decision for button presses), `commands/group.ts` (the five group
 manager commands). All five commands reuse `patchConfig` and the shared staff gate.
 
+## Phase 7 modules
+
+`lib/channelref.ts` (reference parsing), `modules/channels/capability.ts` (allowed_updates
+analysis and post typing), `lib/channels.ts` (channel configuration), `lib/channel-posts.ts`
+(post events with dedupe), `modules/channels/monitor.ts` (channel_post hooks),
+`commands/channel.ts`. The channel feature replaced the Phase 1 stub in
+`features/channels.ts`; no second channel module was created.
+

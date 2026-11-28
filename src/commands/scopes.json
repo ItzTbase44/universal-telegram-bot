@@ -43,6 +43,12 @@
     "panel",
     "status",
     "groups",
-    "logs"
+    "logs",
+    "channel",
+    "addchannel",
+    "channels",
+    "channelinfo",
+    "channelsettings",
+    "removechannel"
   ]
 }

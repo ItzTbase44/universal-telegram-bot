@@ -140,6 +140,13 @@ truth for group data; stored values appear only when a live read fails. Statisti
 bounded reads and are marked unverified when truncated. Details:
 `docs/PHASE-6-GROUPMANAGER.md`.
 
+## Phase 7 — advanced channel manager
+
+`/channel`, `/addchannel`, `/channels`, `/channelinfo`, `/channelsettings`,
+`/removechannel` (owner only). Channel configuration is isolated from group configuration.
+**Blocker: `channel_post` is not in `allowed_updates`, so post monitoring cannot fire in
+production.** Details: `docs/PHASE-7-CHANNELS.md`.
+
 ## Architecture
 
 ```

@@ -1,0 +1,5 @@
+{
+  "public": ["start", "help", "id", "ping"],
+  "group": ["rules", "register", "unregister"],
+  "owner": ["panel", "status", "groups", "logs"]
+}

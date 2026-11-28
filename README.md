@@ -89,6 +89,16 @@ concurrent writers, but bound to the shared 25-per-60s bulk quota. Clean message
 cost exactly 2 reads (measured 70/35 = 2.00), so throughput is unchanged at 35/min.
 Details: `docs/PHASE-2A.md`.
 
+## Commands and UI (build 0.3.0)
+
+Eleven commands, all with working handlers, in role-scoped Telegram menus. The control
+center is `/panel` in private chat: group manager, status, activity logs, security and
+help, all backed by real data. No placeholder commands and no dead buttons: an automated
+inventory test fails if a menu entry, handler or callback route disagree.
+
+The 21 fake group commands and 9 fake default commands found in the Telegram menu were
+cleared from every scope. Full reference: `docs/COMMANDS.md`.
+
 ## Architecture
 
 ```

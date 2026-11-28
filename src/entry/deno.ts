@@ -8,6 +8,7 @@ import { createLogger } from "../lib/logger";
 import { commandName, timingSafeEqual } from "../lib/telegram";
 import { type EntityClient, UpdateClaimStore } from "../lib/updates";
 import { GroupRepository, type GroupStoreClient } from "../lib/groups";
+import { AuditRepository, type AuditClient } from "../lib/audit-log";
 import type { AuditEvent, BotDeps } from "../types";
 import { BUILD_INFO } from "../version";
 
@@ -34,12 +35,16 @@ const deps: BotDeps = {
   log,
   build: BUILD_INFO,
   groups: null as unknown as GroupRepository,
+  auditLog: null as unknown as AuditRepository,
   moderationAudit: async () => undefined,
 };
 
 function bindRequestEntities(request: Request): void {
   const entities = createClientFromRequest(request).asServiceRole.entities as Record<string, any>;
   deps.groups = new GroupRepository(entities.TelegramGroup as unknown as GroupStoreClient);
+  deps.auditLog = new AuditRepository(
+    entities.TelegramModerationAudit as unknown as AuditClient,
+  );
   deps.moderationAudit = async (entry) => {
     try {
       await entities.TelegramModerationAudit.create({

@@ -2,7 +2,9 @@ import type { Composer, Context } from "grammy/web";
 import type { BotDeps } from "../types";
 import { registerHelp } from "./help";
 import { registerId } from "./id";
+import { registerOwnerCommands } from "./owner";
 import { registerPing } from "./ping";
+import { registerRules } from "./rules";
 import { registerStart } from "./start";
 
 export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
@@ -10,4 +12,6 @@ export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
   registerHelp(bot, deps);
   registerId(bot, deps);
   registerPing(bot, deps);
+  registerRules(bot, deps);
+  registerOwnerCommands(bot, deps);
 }

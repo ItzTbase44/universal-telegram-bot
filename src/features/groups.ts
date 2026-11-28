@@ -1,91 +1,85 @@
 import type { Composer, Context } from "grammy/web";
-import { isOwner } from "../middleware/owner";
 import { isGroupType } from "../lib/telegram";
-import { verifyBotPermissions, type GroupConfig } from "../lib/groups";
+import { isOwner } from "../middleware/owner";
+import { verifyBotPermissions } from "../lib/groups";
+import { denyIfNotOwner, escapeHtml } from "../ui/guard";
+import {
+  expiredScreen,
+  groupListScreen,
+  groupRulesScreen,
+  groupViewScreen,
+  groupsScreen,
+  helpScreen,
+  homeScreen,
+  logsScreen,
+  rulesListScreen,
+  securityScreen,
+  statusScreen,
+  type Screen,
+} from "../ui/panel";
 import type { BotDeps, FeatureModule } from "../types";
 
-const MAX_GROUPS_SHOWN = 8;
-
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function yesNo(value: boolean): string {
-  return value ? "on" : "off";
-}
-
-/** Read-only rendering. Nothing on this screen can change configuration. */
-function renderGroupDetail(group: GroupConfig): string {
-  const lines = [
-    `<b>${escapeHtml(group.title || "Untitled group")}</b>`,
-    `<code>${group.chatId}</code> (${escapeHtml(group.chatType || "unknown")})`,
-    "",
-    `Status: <b>${escapeHtml(group.status)}</b>`,
-    `Dry run: <b>${yesNo(group.dryRun)}</b>`,
-    `Enforcement: <b>${yesNo(group.enforcementEnabled)}</b>`,
-    "",
-    `Anti-spam: ${yesNo(group.antispamEnabled)}`,
-    `Anti-link: ${yesNo(group.antilinkEnabled)}`,
-    `Welcome: ${yesNo(group.welcomeEnabled)}`,
-    `Warn limit: ${group.warnLimit}`,
-    "",
-    `Bot permissions: ${group.permissionsOk ? "ok" : "missing"}`,
-    `<i>${escapeHtml(group.permissionsDetail || "not checked")}</i>`,
-    `Config version: ${group.configVersion}`,
-    "",
-    "Phase 2A.1 is read-only. No moderation action can run yet.",
-  ];
-  return lines.join("\n");
-}
-
-function renderPanel(groups: GroupConfig[]): string {
-  if (groups.length === 0) {
-    return [
-      "<b>Owner control center</b>",
-      "",
-      "No groups registered yet.",
-      "Add the bot to a group as administrator, then send /register there.",
-    ].join("\n");
+/** Edits the current message in place. Never sends a new one, so taps never spam the chat. */
+async function show(ctx: Context, screen: Screen): Promise<void> {
+  const options: Record<string, unknown> = { parse_mode: "HTML" };
+  if (screen.keyboard) options.reply_markup = screen.keyboard;
+  try {
+    await ctx.editMessageText(screen.text, options as never);
+  } catch {
+    // "message is not modified" on a repeated tap, or the edit window has closed.
+    // Swallowing it is deliberate: a fallback send would duplicate on every tap.
   }
-  const active = groups.filter((g) => g.status === "active").length;
-  const enforced = groups.filter((g) => g.enforcementEnabled).length;
-  return [
-    "<b>Owner control center</b>",
-    "",
-    `Groups: ${groups.length} (${active} active)`,
-    `Enforcement enabled: ${enforced}`,
-    "",
-    "Select a group to inspect it.",
-  ].join("\n");
 }
 
-function panelKeyboard(groups: GroupConfig[]) {
-  const rows = groups
-    .slice(0, MAX_GROUPS_SHOWN)
-    .map((g) => [
-      {
-        text: `${g.status === "active" ? "\u25cf" : "\u25cb"} ${(g.title || String(g.chatId)).slice(0, 28)}`,
-        callback_data: `p:g:${g.chatId}`,
-      },
-    ]);
-  rows.push([{ text: "Refresh", callback_data: "p:home" }]);
-  rows.push([{ text: "Close", callback_data: "p:close" }]);
-  return { inline_keyboard: rows };
+async function home(deps: BotDeps, ctx: Context): Promise<Screen> {
+  const groups = await deps.groups.listGroups();
+  return homeScreen(groups, deps.build, ctx.me.username ?? "ItzGCMbot");
 }
 
-function denyIfNotOwner(deps: BotDeps, ctx: Context): boolean {
-  if (isOwner(deps, ctx.from?.id)) return false;
-  void ctx.reply("This command is restricted to the bot owner.");
-  void deps.moderationAudit({
-    chatId: ctx.chat?.id ?? null,
-    actorId: ctx.from?.id ?? null,
-    targetId: null,
-    action: `denied:${ctx.message?.text?.slice(0, 24) ?? "unknown"}`,
-    outcome: "denied",
-    dryRun: true,
-    reason: "not owner",
-  });
-  return true;
+/**
+ * Maps callback data to a screen. Returns null for anything unknown, which includes
+ * the legacy `p:` namespace, so old messages get a friendly expired notice.
+ * Chat IDs from callback data are only ever used to look up a stored record.
+ */
+async function resolveScreen(deps: BotDeps, data: string, ctx: Context): Promise<Screen | null> {
+  switch (data) {
+    case "panel:home":
+    case "panel:refresh":
+    case "nav:back":
+      return home(deps, ctx);
+    case "panel:groups":
+      return groupsScreen(await deps.groups.listGroups());
+    case "panel:status":
+      return statusScreen(await deps.groups.listGroups(), deps.build);
+    case "panel:logs":
+      return logsScreen(await deps.auditLog.recent(8));
+    case "panel:security":
+      return securityScreen(await deps.groups.listGroups(), deps.config.ownerIds.length);
+    case "panel:help":
+      return helpScreen(true, false);
+    case "group:list":
+      return groupListScreen(await deps.groups.listGroups());
+    case "group:ruleslist":
+      return rulesListScreen(await deps.groups.listGroups());
+    case "nav:close":
+      return { text: "Control center closed." };
+    default:
+      break;
+  }
+
+  const view = /^group:view:(-?\d{1,20})$/.exec(data);
+  if (view) {
+    const group = await deps.groups.getGroup(Number(view[1]), "display");
+    return group ? groupViewScreen(group) : expiredScreen();
+  }
+
+  const rules = /^group:rules:(-?\d{1,20})$/.exec(data);
+  if (rules) {
+    const group = await deps.groups.getGroup(Number(rules[1]), "display");
+    return group ? groupRulesScreen(group) : expiredScreen();
+  }
+
+  return null;
 }
 
 export const groupsFeature: FeatureModule = {
@@ -99,7 +93,7 @@ export const groupsFeature: FeatureModule = {
         await ctx.reply("Run /register inside the group you want to register.");
         return;
       }
-      if (denyIfNotOwner(deps, ctx)) return;
+      if (await denyIfNotOwner(deps, ctx, "/register")) return;
 
       const chatId = ctx.chat!.id;
       const permissions = await verifyBotPermissions(ctx.api, chatId, ctx.me.id);
@@ -133,7 +127,7 @@ export const groupsFeature: FeatureModule = {
             "",
             "Dry run is on and enforcement is off.",
             permissions.ok
-              ? "Phase 2A.1 takes no moderation action."
+              ? "No moderation action runs in this build."
               : "Grant delete messages and restrict members before enforcement can ever be enabled.",
           ].join("\n"),
           { parse_mode: "HTML" },
@@ -149,7 +143,7 @@ export const groupsFeature: FeatureModule = {
         await ctx.reply("Run /unregister inside the group.");
         return;
       }
-      if (denyIfNotOwner(deps, ctx)) return;
+      if (await denyIfNotOwner(deps, ctx, "/unregister")) return;
 
       const chatId = ctx.chat!.id;
       try {
@@ -175,12 +169,18 @@ export const groupsFeature: FeatureModule = {
     });
 
     bot.command("panel", async (ctx) => {
-      if (denyIfNotOwner(deps, ctx)) return;
+      if (await denyIfNotOwner(deps, ctx, "/panel")) return;
+      if (ctx.chat?.type !== "private") {
+        // The control center must never be posted into a group where members can see it.
+        const username = ctx.me.username ?? "ItzGCMbot";
+        await ctx.reply(`Open the control center in a private chat: https://t.me/${username}`);
+        return;
+      }
       try {
-        const groups = await deps.groups.listGroups();
-        await ctx.reply(renderPanel(groups), {
+        const screen = await home(deps, ctx);
+        await ctx.reply(screen.text, {
           parse_mode: "HTML",
-          reply_markup: panelKeyboard(groups),
+          reply_markup: screen.keyboard,
         });
       } catch (error) {
         deps.log.error("panel failed", { error: String(error).slice(0, 160) });
@@ -188,58 +188,24 @@ export const groupsFeature: FeatureModule = {
       }
     });
 
-    bot.callbackQuery(/^p:/, async (ctx) => {
-      // Always answer, or the client spinner hangs until it times out.
+    // Single callback entry point: every callback query is answered, including legacy
+    // and malformed data, so the client spinner never hangs.
+    bot.on("callback_query", async (ctx) => {
       await ctx.answerCallbackQuery().catch(() => undefined);
 
       if (!isOwner(deps, ctx.from?.id)) {
-        await ctx.editMessageText("This panel is restricted to the bot owner.").catch(() => undefined);
-        return;
-      }
-
-      const data = ctx.callbackQuery?.data ?? "";
-
-      if (data === "p:close") {
-        await ctx.editMessageText("Panel closed.").catch(() => undefined);
+        await show(ctx, { text: "🔒 This control center is restricted to the bot owner." });
         return;
       }
 
       try {
-        if (data === "p:home") {
-          const groups = await deps.groups.listGroups();
-          await ctx
-            .editMessageText(renderPanel(groups), {
-              parse_mode: "HTML",
-              reply_markup: panelKeyboard(groups),
-            })
-            .catch(() => undefined);
-          return;
-        }
-
-        const match = /^p:g:(-?\d+)$/.exec(data);
-        if (!match) {
-          await ctx.editMessageText("Unknown action.").catch(() => undefined);
-          return;
-        }
-
-        const chatId = Number(match[1]);
-        const group = await deps.groups.getGroup(chatId, "display");
-        if (!group) {
-          await ctx.editMessageText("That group is no longer registered.").catch(() => undefined);
-          return;
-        }
-
-        await ctx
-          .editMessageText(renderGroupDetail(group), {
-            parse_mode: "HTML",
-            reply_markup: {
-              inline_keyboard: [[{ text: "Back", callback_data: "p:home" }]],
-            },
-          })
-          .catch(() => undefined);
+        const screen = await resolveScreen(deps, ctx.callbackQuery?.data ?? "", ctx);
+        await show(ctx, screen ?? expiredScreen());
       } catch (error) {
-        deps.log.error("panel callback failed", { error: String(error).slice(0, 160) });
-        await ctx.editMessageText("Panel action failed: storage unavailable.").catch(() => undefined);
+        deps.log.error("callback failed", { error: String(error).slice(0, 160) });
+        await show(ctx, {
+          text: "⚠️ Could not load that screen: storage unavailable. Nothing was changed.",
+        });
       }
     });
   },

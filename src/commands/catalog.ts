@@ -1,17 +1,46 @@
+// Single source of truth for commands, their scope and their menu text.
+// scripts/set-commands.mjs imports scopes.json directly, so the Telegram menus and
+// the /help output can never drift apart.
+import SCOPES from "./scopes.json";
+
+export type CommandScope = "public" | "group" | "owner";
+
 export interface CommandSpec {
   command: string;
   description: string;
+  scope: CommandScope;
   ownerOnly: boolean;
 }
 
-/** Single source of truth for /help and for the Telegram command menu. */
+const DESCRIPTIONS: Record<string, string> = {
+  start: "Start the bot and show your Telegram ID",
+  help: "Show available commands",
+  id: "Show your Telegram user and chat ID",
+  ping: "Check responsiveness and build info",
+  rules: "Show this group's rules",
+  register: "Register this group (owner)",
+  unregister: "Unregister this group (owner)",
+  panel: "Open the control center",
+  status: "System status and modules",
+  groups: "List registered groups",
+  logs: "Recent activity and audit log",
+};
+
+function build(scope: CommandScope, names: string[]): CommandSpec[] {
+  return names.map((command) => ({
+    command,
+    description: DESCRIPTIONS[command] ?? command,
+    scope,
+    ownerOnly: scope === "owner",
+  }));
+}
+
 export const COMMANDS: CommandSpec[] = [
-  { command: "start", description: "Introduce the bot and show your Telegram user ID", ownerOnly: false },
-  { command: "help", description: "List commands and module status", ownerOnly: false },
-  { command: "id", description: "Show the current user, chat and topic IDs", ownerOnly: false },
-  { command: "ping", description: "Report runtime health and build info", ownerOnly: false },
-  { command: "status", description: "Show which modules are live and which are pending", ownerOnly: true },
-  { command: "panel", description: "Owner control center", ownerOnly: true },
-  { command: "register", description: "Register this group with the bot", ownerOnly: true },
-  { command: "unregister", description: "Remove this group from the bot", ownerOnly: true },
+  ...build("public", SCOPES.public),
+  ...build("group", SCOPES.group),
+  ...build("owner", SCOPES.owner),
 ];
+
+export const PUBLIC_NAMES: string[] = SCOPES.public;
+export const GROUP_NAMES: string[] = SCOPES.group;
+export const OWNER_NAMES: string[] = SCOPES.owner;

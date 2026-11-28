@@ -3,6 +3,7 @@ import type { AppConfig } from "./config";
 import type { Logger } from "./lib/logger";
 import type { BuildInfo } from "./version";
 import type { GroupRepository } from "./lib/groups";
+import type { AuditRepository } from "./lib/audit-log";
 
 export type FeaturePhase = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -38,6 +39,8 @@ export interface BotDeps {
   build: BuildInfo;
   /** Group configuration store. Rebound per request by the webhook entry. */
   groups: GroupRepository;
+  /** Read access to the audit trail for the Activity Logs screen. */
+  auditLog: AuditRepository;
   /** Durable moderation/config audit trail. Never receives secrets or message text. */
   moderationAudit: ModerationAuditSink;
 }

@@ -26,6 +26,13 @@ commands. A group administrator cannot read or change channel settings, and a ch
 administrator cannot reach group settings. Registration verifies with Telegram that the
 chat is a channel and that the bot administers it before anything is stored.
 
+## Forwarding
+
+Routes are owner-only. The bot must administer the destination before a route is created,
+verified with Telegram at that moment. Caption customisation is literal text with no
+variables, so a message cannot inject content into a caption. Protected content is not
+copied; the failure is recorded rather than reported as success.
+
 ## Fail closed
 
 - A failed configuration read returns nothing and is never served stale.

@@ -21,6 +21,7 @@ node tests/welcome.test.mjs
 
 | Suite | Tests | What it proves |
 |---|---|---|
+| forward | 65 | filters, caption modes, dedupe, failure classification, retry policy |
 | channel | 57 | references, capability, post typing, isolation, dedupe, failure paths |
 | groupmanager | 46 | live-versus-stored reads, statistics honesty, roles, callback forgery |
 | moderation | 62 | decision matrix, protections, dry run, idempotency, concurrency, expiry |

@@ -147,6 +147,13 @@ bounded reads and are marked unverified when truncated. Details:
 **Blocker: `channel_post` is not in `allowed_updates`, so post monitoring cannot fire in
 production.** Details: `docs/PHASE-7-CHANNELS.md`.
 
+## Phase 8 — multi-route auto forward
+
+`/forward`, `/addroute`, `/routes`, `/editroute`, `/delroute`, `/routeinfo` (owner only).
+Independent routes with media and keyword filters and three caption modes. Uncertain
+deliveries are never retried and never reported as failed. **Channel sources are blocked:
+`channel_post` is not delivered.** Details: `docs/PHASE-8-FORWARD.md`.
+
 ## Architecture
 
 ```

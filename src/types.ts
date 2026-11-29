@@ -14,6 +14,8 @@ import type { AdminRoleRepository } from "./lib/adminroles";
 import type { StatsClients } from "./lib/groupstats";
 import type { ChannelRepository } from "./lib/channels";
 import type { ChannelPostRepository } from "./lib/channel-posts";
+import type { ForwardRouteRepository } from "./lib/forward-routes";
+import type { ForwardEventRepository } from "./lib/forward-events";
 
 export type FeaturePhase = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
@@ -116,6 +118,10 @@ export interface BotDeps {
   channels: ChannelRepository;
   /** Channel post events with duplicate protection. */
   channelPosts: ChannelPostRepository;
+  /** Forward routes, one independent object per source-destination pair. */
+  forwardRoutes: ForwardRouteRepository;
+  /** Forward delivery log and the duplicate gate. */
+  forwardEvents: ForwardEventRepository;
 }
 
 export interface FeatureModule {

@@ -49,6 +49,12 @@
     "channels",
     "channelinfo",
     "channelsettings",
-    "removechannel"
+    "removechannel",
+    "forward",
+    "addroute",
+    "routes",
+    "editroute",
+    "delroute",
+    "routeinfo"
   ]
 }

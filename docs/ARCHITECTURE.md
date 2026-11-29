@@ -103,3 +103,11 @@ analysis and post typing), `lib/channels.ts` (channel configuration), `lib/chann
 `commands/channel.ts`. The channel feature replaced the Phase 1 stub in
 `features/channels.ts`; no second channel module was created.
 
+## Phase 8 modules
+
+`modules/forwarding/filters.ts` (pure route matching), `plan.ts` (dedupe identity, failure
+classification, retry policy), `lib/forward-routes.ts` (route store),
+`lib/forward-events.ts` (delivery log and duplicate gate), `modules/forwarding/module.ts`
+(message and channel_post hooks with a 60s route cache), `commands/forward.ts`. The
+existing `features/forwarding.ts` stub was implemented in place; no second module.
+

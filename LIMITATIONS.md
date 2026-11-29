@@ -50,6 +50,12 @@ and none is claimed.
 - **Channels** have no unique constraint, so duplicate registration prevention is a read
   before write. A race could create two rows; reads resolve them the same way.
 
+- **Forwarding from a channel source does not work**: `channel_post` is not delivered.
+- **Albums are not forwarded as albums.** Each item is copied separately.
+- **Exactly-once forwarding is not claimed.** Dedupe is a read before write with no unique
+  constraint; an uncertain delivery is left uncertain rather than retried.
+- **Forward rate limiting is per isolate**, not global.
+
 ## Caches
 
 Configuration caches have no cross-isolate invalidation. A stale entry can cause a late

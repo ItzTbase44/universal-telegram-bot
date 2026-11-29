@@ -5,6 +5,12 @@ deployed, and the live bot does not expose it.
 
 ## Unreleased — build 1.0.0 (source only)
 
+### Phase 8 — multi-route auto forward
+Independent routes, media and keyword filters, keep/custom/strip captions, per-route
+dedupe that fails closed, and honest delivery states including `uncertain` for outcomes
+that may have landed. Six owner-only commands. Channel sources blocked by
+`allowed_updates`. 65 tests.
+
 ### Phase 7 — advanced channel manager
 Channel registration, verification, settings, isolation and post event logging. Six
 owner-only commands. **Channel post monitoring is blocked: `channel_post` is not in

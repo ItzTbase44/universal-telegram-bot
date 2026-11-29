@@ -4,6 +4,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
 const MODULES = [
+  ["ffilters", "src/modules/forwarding/filters.ts"],
+  ["fplan", "src/modules/forwarding/plan.ts"],
+  ["forward-routes", "src/lib/forward-routes.ts"],
+  ["forward-events", "src/lib/forward-events.ts"],
   ["channelref", "src/lib/channelref.ts"],
   ["capability", "src/modules/channels/capability.ts"],
   ["channels", "src/lib/channels.ts"],
@@ -26,6 +30,7 @@ const MODULES = [
 ];
 
 const SUITES = [
+  "tests/forward.test.mjs",
   "tests/channel.test.mjs",
   "tests/groupmanager.test.mjs",
   "tests/welcome.test.mjs",

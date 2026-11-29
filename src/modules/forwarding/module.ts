@@ -1,0 +1,149 @@
+// Multi-route auto forward.
+//
+// Runs on ordinary group messages, which the webhook already delivers. Channel sources
+// would need channel_post, which is absent from allowed_updates, so a channel-sourced
+// route can never fire in production and is reported as blocked rather than working.
+//
+// Routes are cached per source chat for 60 seconds, including an empty result, so a
+// message in a chat with no routes costs zero database reads.
+
+import type { Composer, Context } from "grammy/web";
+import type { BotDeps } from "../../types";
+import type { ForwardRoute } from "../../lib/forward-routes";
+import { classifyFailure, dedupeKey, shouldRetry } from "./plan";
+import { evaluate, mediaTypeOf } from "./filters";
+
+const ROUTE_TTL_MS = 60_000;
+const DEST_WINDOW_MS = 60_000;
+const DEST_MAX_PER_WINDOW = 20;
+
+const routeCache = new Map<number, { routes: ForwardRoute[]; at: number }>();
+const destWindows = new Map<number, number[]>();
+
+export function invalidateRouteCache(chatId?: number): void {
+  if (chatId === undefined) routeCache.clear();
+  else routeCache.delete(chatId);
+}
+
+async function routesFor(chatId: number, deps: BotDeps): Promise<ForwardRoute[]> {
+  const hit = routeCache.get(chatId);
+  const now = Date.now();
+  if (hit && now - hit.at < ROUTE_TTL_MS) return hit.routes;
+  const routes = await deps.forwardRoutes.forSource(chatId);
+  routeCache.set(chatId, { routes, at: now });
+  return routes;
+}
+
+/** Simple per-destination budget so one busy source cannot flood a destination. */
+function destinationAllows(chatId: number, now = Date.now()): boolean {
+  const stamps = (destWindows.get(chatId) ?? []).filter((at) => now - at < DEST_WINDOW_MS);
+  if (stamps.length >= DEST_MAX_PER_WINDOW) {
+    destWindows.set(chatId, stamps);
+    return false;
+  }
+  stamps.push(now);
+  destWindows.set(chatId, stamps);
+  return true;
+}
+
+interface MessageLike {
+  message_id: number;
+  text?: string;
+  caption?: string;
+  photo?: unknown;
+  video?: unknown;
+  document?: unknown;
+  audio?: unknown;
+  voice?: unknown;
+  animation?: unknown;
+}
+
+async function deliver(
+  ctx: Context,
+  deps: BotDeps,
+  route: ForwardRoute,
+  message: MessageLike,
+  caption: string | null,
+): Promise<void> {
+  const sourceChatId = ctx.chat!.id;
+  const key = dedupeKey(route.routeId, sourceChatId, message.message_id);
+
+  if (await deps.forwardEvents.alreadyHandled(key)) return;
+
+  if (!destinationAllows(route.destChatId)) {
+    await deps.forwardEvents.record({
+      routeId: route.routeId, dedupeKey: key, sourceChatId,
+      sourceMessageId: message.message_id, destChatId: route.destChatId,
+      status: "failed", attempts: 0, telegramMessageId: 0, error: "destination rate limited",
+    });
+    return;
+  }
+
+  const options: Record<string, unknown> = {};
+  if (caption !== null) options.caption = caption;
+
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const sent = await ctx.api.copyMessage(route.destChatId, sourceChatId, message.message_id, options);
+      await deps.forwardEvents.record({
+        routeId: route.routeId, dedupeKey: key, sourceChatId,
+        sourceMessageId: message.message_id, destChatId: route.destChatId,
+        status: "sent", attempts: attempt,
+        telegramMessageId: Number((sent as { message_id?: number }).message_id ?? 0), error: "",
+      });
+      return;
+    } catch (error) {
+      const description = String(error);
+      const kind = classifyFailure(description);
+      const retry = shouldRetry(kind, attempt);
+      if (!retry.retry) {
+        // "uncertain" is never reported as failed and never retried: the copy may have
+        // landed. Claiming either way would be a guess.
+        await deps.forwardEvents.record({
+          routeId: route.routeId, dedupeKey: key, sourceChatId,
+          sourceMessageId: message.message_id, destChatId: route.destChatId,
+          status: kind === "uncertain" ? "uncertain" : "failed",
+          attempts: attempt, telegramMessageId: 0, error: description,
+        });
+        deps.log.warn("forward delivery failed", {
+          route: route.routeId, kind, media: mediaTypeOf(message),
+        });
+        return;
+      }
+    }
+  }
+}
+
+async function run(ctx: Context, deps: BotDeps, message: MessageLike | undefined): Promise<void> {
+  try {
+    if (!message || !ctx.chat) return;
+    if (typeof message.text === "string" && message.text.startsWith("/")) return;
+
+    const routes = await routesFor(ctx.chat.id, deps);
+    if (routes.length === 0) return;
+
+    for (const route of routes) {
+      const decision = evaluate(route, message);
+      if (!decision.forward) continue;
+      await deliver(ctx, deps, route, message, decision.caption);
+    }
+  } catch (error) {
+    deps.log.warn("forwarding failed", { error: String(error).slice(0, 160) });
+  }
+}
+
+export function registerForwarding(bot: Composer<Context>, deps: BotDeps): void {
+  bot.on("message", async (ctx, next) => {
+    if (ctx.chat && (ctx.chat.type === "group" || ctx.chat.type === "supergroup")) {
+      await run(ctx, deps, ctx.message as MessageLike | undefined);
+    }
+    return next();
+  });
+
+  // Registered so the source is complete if channel updates are ever enabled. It cannot
+  // fire today: channel_post is not in allowed_updates.
+  bot.on("channel_post", async (ctx, next) => {
+    await run(ctx, deps, ctx.channelPost as MessageLike | undefined);
+    return next();
+  });
+}

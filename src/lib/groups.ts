@@ -142,6 +142,14 @@ interface CacheEntry {
 
 /** Per-isolate cache. Bounded, insertion-ordered, never authoritative for actions. */
 const cache = new Map<number, CacheEntry>();
+/** Reads in progress, so concurrent misses share one entity call. */
+const inFlight = new Map<number, Promise<GroupConfig | null>>();
+
+/** Test hook: drop cache and in-flight state. */
+export function clearGroupCache(): void {
+  cache.clear();
+  inFlight.clear();
+}
 
 function cacheSet(chatId: number, group: GroupConfig | null, now: number): void {
   cache.delete(chatId);
@@ -310,11 +318,27 @@ export class GroupRepository {
     const entry = cache.get(chatId);
     if (entry && now - entry.fetchedAt <= ttl) return entry.group;
 
-    const fresh = await this.fetchGroup(chatId);
+    // Single flight: a burst of messages in one chat arrives concurrently and every
+    // request would otherwise miss the cache together, spending one entity_list each.
+    // During a raid that is the worst possible moment to multiply reads, so the first
+    // miss owns the fetch and the rest await the same promise.
+    const pending = inFlight.get(chatId);
+    if (pending) return pending;
+
+    const fetchOnce = (async (): Promise<GroupConfig | null> => {
+      try {
+        return await this.fetchGroup(chatId);
+      } finally {
+        inFlight.delete(chatId);
+      }
+    })();
+    inFlight.set(chatId, fetchOnce);
+
+    const fresh = await fetchOnce;
     // fetchGroup returns null both for "absent" and "read failed". Absent is safe to
     // cache; a failure is not distinguishable here, so the entry is dropped and the
     // caller sees null, which denies moderation either way.
-    cacheSet(chatId, fresh, now);
+    cacheSet(chatId, fresh, Date.now());
     return fresh;
   }
 

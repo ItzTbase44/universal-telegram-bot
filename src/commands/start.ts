@@ -1,27 +1,27 @@
 import type { Composer, Context } from "grammy/web";
-import type { BotDeps } from "../types";
 import { isOwner } from "../middleware/owner";
+import type { BotDeps } from "../types";
+import { openMainMenu } from "./nexus";
 
 export function registerStart(bot: Composer<Context>, deps: BotDeps): void {
   bot.command("start", async (ctx) => {
+    // A private /start is the front door: register the account and show the menu.
+    if (ctx.chat?.type === "private") {
+      await openMainMenu(deps, ctx, "start");
+      return;
+    }
+
     const userId = ctx.from?.id;
     const owner = isOwner(deps, userId);
     const lines = [
-      "<b>IT'z Universal Telegram Super Bot</b>",
+      "<b>IT'z GCM</b> — NEXUS INFINITY",
       `Build ${deps.build.version}, phase ${deps.build.phase}`,
       "",
-      owner ? "Owner access confirmed." : "Guest access. Owner commands are locked.",
+      owner ? "Owner access confirmed." : "I am awake. Open a private chat for the full menu.",
     ];
-
     if (!owner) {
-      lines.push(
-        "",
-        `Your Telegram user ID: <code>${userId ?? "unknown"}</code>`,
-        "Send that number to the bot owner so it can be added to the allowlist.",
-      );
+      lines.push("", `Your Telegram user ID: <code>${userId ?? "unknown"}</code>`);
     }
-
-    lines.push("", "Use /help to see the commands available right now.");
-    await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
+    await ctx.reply(lines.join("\n"), { parse_mode: "HTML" }).catch(() => undefined);
   });
 }

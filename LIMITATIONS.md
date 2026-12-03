@@ -60,3 +60,23 @@ and none is claimed.
 
 Configuration caches have no cross-isolate invalidation. A stale entry can cause a late
 or missed detection, never an action: every destructive path re-reads.
+
+## Throughput ceiling (measured 2026-12-03)
+
+`entity_list` is capped at **70 requests per 60 seconds per app**, and the durable update
+claim spends one list per update. That puts the ceiling at roughly **70 updates per minute**
+for the whole bot, no matter how many groups it serves. Bursts beyond it are refused with
+`503 claim_store_unavailable` and Telegram retries them later; nothing is half-processed.
+
+Measured on build 0.5.1: 40 concurrent updates in a cold chat were all claimed (0 refusals),
+and a sequential run claimed 52 before the first refusal. On 0.5.0 the same 40-update burst
+refused 2, and a 30-update burst refused 2.
+
+What is already removed from the per-update cost: the second claim list, every group
+configuration read after the first per chat per five minutes, concurrent duplicate reads
+during a raid, and menu statistics reads for 45 seconds at a time.
+
+The remaining one list per update cannot be removed on this platform: entities have no
+unique constraint, client-supplied record ids are ignored, and the only conditional bulk
+primitive is capped at 25 calls per minute. Anything that claimed without a read would have
+to trust process memory, which would break the at-most-once guarantee across instances.

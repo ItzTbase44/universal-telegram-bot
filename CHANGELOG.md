@@ -1,6 +1,33 @@
 # Changelog
 
-Production is build **0.4.0**. Everything below marked "source" is committed but not
+## 0.5.1 — 2026-12-03 (Phase 2 priority 0: throughput)
+
+Measured first, then changed. A burst of group updates on 0.5.0 refused 2 of 30 and hit
+`entity_list` at 70 requests per 60 seconds, because each update spent two lists to claim
+itself and every concurrent miss in a chat spent another on the group configuration.
+
+- Claim store is create-first: one `entity_list` per update instead of two. The bulk
+  compare-and-set path is gone, which also frees the 25-per-minute bulk budget entirely.
+- Group configuration reads are single-flight: 25 concurrent misses now cost one read.
+- Menu numbers are cached for 45 seconds per isolate (display only, never authorization).
+- A bot-authored private message is answered without a claim, since no module can act on it.
+- Measured: 40 concurrent updates in a cold chat, 40/40 claimed, 0 refused (was 38/40);
+  52 updates before the first refusal in a sequential run (was 28).
+- 30 new tests; 518 total across 13 suites.
+
+## 0.5.0 — 2026-12-03 (NEXUS Phase 1: foundation)
+
+- Added `/menu`, `/cancel`, `/admin`, `/health`; `/start` now registers the account and
+  opens the NEXUS main menu in private chats.
+- Added the NEXUS interface: twelve module entries, owner console, localized menu labels
+  for English, Bengali and Arabic, and single-message navigation.
+- Added `TelegramUser` (account registry, preferences, conversation state) and
+  `TelegramSystemEvent` (privileged action audit).
+- Role is reconciled against the server-side owner allowlist on every contact.
+- Every unbuilt module is labelled with its phase instead of faking a control.
+- 119 new tests; 488 total across 11 suites.
+
+Production is build **0.5.1**. Everything below marked "source" is committed but not
 deployed, and the live bot does not expose it.
 
 ## Unreleased — build 1.0.0 (source only)

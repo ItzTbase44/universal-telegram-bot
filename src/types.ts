@@ -16,6 +16,7 @@ import type { ChannelRepository } from "./lib/channels";
 import type { ChannelPostRepository } from "./lib/channel-posts";
 import type { ForwardRouteRepository } from "./lib/forward-routes";
 import type { ForwardEventRepository } from "./lib/forward-events";
+import type { UserRepository } from "./lib/users";
 
 export type FeaturePhase = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
@@ -83,6 +84,18 @@ export interface FilterEventSink {
 
 export type ModerationAuditSink = (entry: ModerationAuditEntry) => Promise<void>;
 
+/** A privileged or lifecycle action, recorded for the audit trail. Never holds secrets. */
+export interface SystemEventRecord {
+  kind: "owner" | "user" | "system" | "module";
+  actorId: number | null;
+  chatId: number | null;
+  action: string;
+  outcome: "allowed" | "denied" | "error" | "info";
+  detail?: string;
+}
+
+export type SystemEventSink = (entry: SystemEventRecord) => Promise<void>;
+
 export interface BotDeps {
   config: AppConfig;
   audit: AuditSink;
@@ -122,6 +135,10 @@ export interface BotDeps {
   forwardRoutes: ForwardRouteRepository;
   /** Forward delivery log and the duplicate gate. */
   forwardEvents: ForwardEventRepository;
+  /** Persistent account registry and per-user preferences. */
+  users: UserRepository;
+  /** Audit trail for privileged and lifecycle actions. */
+  systemEvents: SystemEventSink;
 }
 
 export interface FeatureModule {

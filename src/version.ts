@@ -7,7 +7,7 @@ export interface BuildInfo {
 }
 
 export const BUILD_INFO: BuildInfo = {
-  version: "0.4.0",
-  phase: 2,
+  version: "0.5.1",
+  phase: 1,
   sourceHash: __SOURCE_HASH__,
 };

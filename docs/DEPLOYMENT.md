@@ -87,3 +87,38 @@ source of truth is `src/` in this repository; `dist/` is generated and not commi
 Always deploy the build output. A hand-assembled copy of the bundle once shipped a subtle
 defect that made every request return 503 while the equivalent source ran correctly in a
 probe.
+
+## 6. Deploying a function (corrected 2026-12-03)
+
+The earlier "no deploy path" conclusion was wrong. It came from a bad app-id parse in the
+probe script (`$'...'` quoting in `.agents/.env` leaked into the id), which made every
+call return `App not found`.
+
+The working path, with no editor and no pasting:
+
+```
+POST https://base44.app/api/apps/{app_id}/coding/redeploy-function/telegramWebhook
+Authorization: Bearer $BASE44_API_KEY          # personal API key with editor access
+{"code": "<contents of dist/telegramWebhook.js>"}
+```
+
+It compiles the code, fails with compiler diagnostics when it does not build, saves it as
+the function's source and lands on main. Verified twice on 2026-12-03 (builds 0.5.0,
+unminified then `MINIFY=1`). Useful reads on the same key:
+`GET /backend-functions` (current source per function, for a backup) and
+`GET /code/file-list`.
+
+The sandbox file reader still caps at 10,000 characters per call, so never try to paste a
+bundle through `deploy_backend_function` by hand: build, then POST from a script.
+
+## 7. Platform limits measured in production (2026-12-03)
+
+* `entity_list` is capped at **70 requests per 60 seconds per app**, and the update claim
+  store spends one list per incoming update on top of the handler's own reads. Measured
+  on build 0.5.1: 40 concurrent updates in a cold chat, 40/40 claimed with no refusal;
+  52 sequential updates before the first refusal. On 0.5.0 the same burst refused 2.
+  The handler fails closed (503, no processing, no partial writes) instead of acting on
+  an unclaimed update.
+* `redeploy-function` is limited to 50 requests per minute per caller per app.
+* The published function serves the new build immediately after redeploy for this agent
+  app; no separate publish step was needed.

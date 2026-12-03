@@ -21,6 +21,7 @@ import { ChannelRepository, type ChannelStoreClient } from "../lib/channels";
 import { ChannelPostRepository, type PostStoreClient } from "../lib/channel-posts";
 import { ForwardRouteRepository, type RouteStoreClient } from "../lib/forward-routes";
 import { ForwardEventRepository, type ForwardEventClient } from "../lib/forward-events";
+import { UserRepository, type UserClient } from "../lib/users";
 import type { AuditEvent, BotDeps } from "../types";
 import { BUILD_INFO } from "../version";
 
@@ -62,6 +63,8 @@ const deps: BotDeps = {
   channelPosts: null as unknown as ChannelPostRepository,
   forwardRoutes: null as unknown as ForwardRouteRepository,
   forwardEvents: null as unknown as ForwardEventRepository,
+  users: null as unknown as UserRepository,
+  systemEvents: async () => undefined,
   moderationAudit: async () => undefined,
 };
 
@@ -89,6 +92,7 @@ function bindRequestEntities(request: Request): void {
   deps.forwardEvents = new ForwardEventRepository(
     entities.TelegramForwardEvent as unknown as ForwardEventClient,
   );
+  deps.users = new UserRepository(entities.TelegramUser as unknown as UserClient);
   deps.channels = new ChannelRepository(
     entities.TelegramChannel as unknown as ChannelStoreClient,
   );
@@ -161,6 +165,25 @@ function bindRequestEntities(request: Request): void {
       }
     },
   };
+  deps.systemEvents = async (entry) => {
+    try {
+      await entities.TelegramSystemEvent.create({
+        kind: entry.kind,
+        actor_id: entry.actorId,
+        chat_id: entry.chatId,
+        action: entry.action.slice(0, 80),
+        outcome: entry.outcome,
+        detail: (entry.detail ?? "").slice(0, 200),
+        at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString(),
+      });
+    } catch (error) {
+      log.warn("system event write failed", {
+        action: entry.action,
+        error: String(error).slice(0, 120),
+      });
+    }
+  };
   deps.moderationAudit = async (entry) => {
     try {
       await entities.TelegramModerationAudit.create({
@@ -196,6 +219,8 @@ interface UpdateMeta {
   actorId: number | null;
   kind: string;
   command: string | null;
+  /** True only for a message or edited message written by another bot. */
+  botAuthor: boolean;
 }
 
 function readUpdateMeta(update: Record<string, unknown>): UpdateMeta {
@@ -230,6 +255,9 @@ function readUpdateMeta(update: Record<string, unknown>): UpdateMeta {
     actorId: typeof from?.id === "number" ? from.id : null,
     kind,
     command: text ? commandName(text) : null,
+    botAuthor:
+      (Boolean(update.message) || Boolean(update.edited_message)) &&
+      from?.is_bot === true,
   };
 }
 
@@ -242,7 +270,7 @@ Deno.serve(async (req) => {
       source_hash: BUILD_INFO.sourceHash,
       runtime: config.runtime,
       owners_configured: config.ownerIds.length,
-      dedupe: "durable_entity_cas",
+      dedupe: "durable_entity_claim",
       missing,
     });
   }
@@ -274,12 +302,22 @@ Deno.serve(async (req) => {
     return json({ ok: false, error: "missing_update_id" }, 400);
   }
 
+  const meta = readUpdateMeta(update);
+
+  // A bot-authored message in a private chat can never cause an effect: antispam and
+  // filters skip bot authors, forwarding only reads group and supergroup chats, and no
+  // other module reacts to a private message. Answering without a claim costs zero
+  // entity calls. Group chats keep the full claim, because a forward route may
+  // legitimately relay a bot's post.
+  if (meta.botAuthor && meta.chatType === "private") {
+    return json({ ok: true, ignored: true, reason: "bot_author", update_id: updateId });
+  }
+
   // Durable claim. Never in-memory: the entity is the only source of truth.
   const claimToken = crypto.randomUUID();
   const store = new UpdateClaimStore(
     createClientFromRequest(req).asServiceRole.entities.TelegramUpdate as unknown as EntityClient,
   );
-  const meta = readUpdateMeta(update);
   const claim = await store.claim({
     updateId,
     claimToken,

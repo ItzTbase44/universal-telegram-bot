@@ -3,20 +3,17 @@
 // Platform facts, each established by probe rather than assumed:
 //   - No uniqueness constraint: parallel creates with one update_id all persist.
 //   - Client-supplied record ids are ignored, so an insert cannot act as a key.
-//   - A conditional bulk update IS atomic: of 10 parallel conditional updates on one
-//     record, exactly one reported updated:1.
-//   - entity_update_bulk is capped at 25 calls per 60s per caller identity, shared
-//     across every function and instance of this app.
+//   - A conditional bulk update IS atomic, but entity_update_bulk is capped at 25
+//     calls per 60s per caller identity, and entity_list at 70, so the claim path
+//     must not spend a bulk call and must spend as few lists as possible.
 //
-// Design: the fast path creates the claim already in "processing" state, so any later
-// duplicate sees a live claim and is rejected by a read alone. A bulk compare-and-set
-// is used only to recover a stale claim (expired lease or legacy pending record).
-//
-// Why only one request can conclude it is alone: a request always observes its own
-// create before its own re-read. If A's re-read happens before B's create lands, then
-// B's re-read necessarily happens after A's create, so B sees two records and loses.
-// Both requests cannot read before either create, because that needs each create to
-// follow its own read while also preceding the other's read, which is a cycle.
+// Design (create-first, one list per update): insert the claim already in "processing"
+// state, then read the update's rows once. The read always includes the row this
+// request just inserted, so two simultaneous inserts are both visible to both reads,
+// and the deterministic canonical order (earliest created_date, then id) picks one
+// winner. A duplicate of a finished update loses on the terminal check before any
+// handler runs. The bulk compare-and-set is gone: with a fresh row in hand the stale
+// recovery path can no longer be reached, which also frees the whole bulk budget.
 
 export type ClaimOutcome = "claimed" | "duplicate" | "unavailable";
 
@@ -113,90 +110,66 @@ export class UpdateClaimStore {
       command: request.command,
       actor_id: request.actorId,
     };
-    let bulkUsed = 0;
+    const bulkUsed = 0;
 
     try {
-      let records = await this.list(request.updateId);
+      // Create first, then read once.
+      //
+      // The previous shape read before inserting, so every genuinely new update spent
+      // two entity_list calls (the pre-read and the confirmation) against a budget of
+      // 70 per minute, which capped the whole bot at about 35 updates a minute before
+      // any handler work. Inserting first costs one list per update instead.
+      //
+      // Safety is unchanged: a request always sees its own insert in the read that
+      // follows, so two simultaneous inserts are both visible to both reads, and the
+      // deterministic canonical order decides a single winner. A duplicate of an
+      // already finished update still loses on the terminal check before anything runs.
+      const created = await this.client.create({
+        update_id: request.updateId,
+        state: "processing",
+        claim_token: request.claimToken,
+        claimed_at: claimedAt,
+        attempts: 1,
+        expires_at: expiresAt,
+        ...audit,
+      });
+      const createdId = String(created?.id ?? "");
+
+      const records = await this.list(request.updateId);
 
       if (records.some(isTerminal)) {
-        return this.duplicate(String(records[0]?.id ?? ""), 0, "already_terminal", bulkUsed);
-      }
-      if (records.some((r) => isLive(r, now))) {
-        const live = records.filter((r) => isLive(r, now));
-        return this.duplicate(String(canonicalOf(live)?.id ?? ""), live.length, "live_claim_held", bulkUsed);
+        return this.duplicate(createdId || null, 0, "already_terminal", bulkUsed);
       }
 
-      // Fast path: nothing owns this update, so insert the claim already processing.
-      let myId = "";
-      if (records.length === 0) {
-        const created = await this.client.create({
-          update_id: request.updateId,
-          state: "processing",
-          claim_token: request.claimToken,
-          claimed_at: claimedAt,
-          attempts: 1,
-          expires_at: expiresAt,
-          ...audit,
-        });
-        myId = String(created?.id ?? "");
-        records = await this.list(request.updateId);
+      // Identify this request's own row by token, because a create response without an
+      // id must never be mistaken for a lost race.
+      const mine = records.find((r) => String(r.claim_token ?? "") === request.claimToken);
+      if (!mine) {
+        return {
+          outcome: "unavailable",
+          recordId: createdId || null,
+          attempts: 0,
+          reason: "claim_not_visible",
+          bulkUsed,
+        };
       }
-
-      if (records.some(isTerminal)) {
-        return this.duplicate(myId || null, 0, "already_terminal", bulkUsed);
-      }
+      const mineId = String(mine.id ?? createdId);
 
       const live = records.filter((r) => isLive(r, now));
       const canonical = canonicalOf(live.length > 0 ? live : records);
-      if (!canonical) {
-        return { outcome: "unavailable", recordId: null, attempts: 0, reason: "no_canonical", bulkUsed };
+      const canonicalId = String(canonical?.id ?? "");
+
+      if (canonicalId === mineId) {
+        return { outcome: "claimed", recordId: mineId, attempts: 1, bulkUsed };
       }
 
-      const canonicalId = String(canonical.id ?? "");
-
-      // I am the canonical claim. No other request can reach this conclusion.
-      if (myId !== "" && canonicalId === myId) {
-        return { outcome: "claimed", recordId: myId, attempts: 1, bulkUsed };
-      }
-
-      // Someone else owns a live claim: rejected by a read, no bulk call spent.
-      if (isLive(canonical, now)) {
+      if (canonical && isLive(canonical, now)) {
         return this.duplicate(canonicalId, Number(canonical.attempts ?? 0), "live_claim_held", bulkUsed);
       }
 
-      // Stale claim (expired lease or legacy pending): recover it atomically.
-      bulkUsed = 1;
-      const expectedToken = canonical.claim_token ?? null;
-      const cas = await this.client.updateMany(
-        { id: canonicalId, claim_token: expectedToken },
-        {
-          $set: {
-            state: "processing",
-            claim_token: request.claimToken,
-            claimed_at: claimedAt,
-            attempts: Number(canonical.attempts ?? 0) + 1,
-            expires_at: expiresAt,
-            ...audit,
-          },
-        },
-      );
-
-      if ((cas.updated ?? 0) !== 1) {
-        return this.duplicate(canonicalId, Number(canonical.attempts ?? 0), "cas_lost", bulkUsed);
-      }
-
-      const after = await this.list(request.updateId);
-      const mine = after.find((r) => String(r.id ?? "") === canonicalId);
-      if (!mine || mine.claim_token !== request.claimToken) {
-        return this.duplicate(canonicalId, Number(canonical.attempts ?? 0), "cas_unconfirmed", bulkUsed);
-      }
-
-      return {
-        outcome: "claimed",
-        recordId: canonicalId,
-        attempts: Number(canonical.attempts ?? 0) + 1,
-        bulkUsed,
-      };
+      // A stale row outranks a fresh insert only if it sorts earlier, which cannot
+      // happen for a row this request just created. Treated as a lost race.
+      return this.duplicate(canonicalId, Number(canonical?.attempts ?? 0), "stale_claim_held", bulkUsed);
     } catch (error) {
       return {
         outcome: "unavailable",

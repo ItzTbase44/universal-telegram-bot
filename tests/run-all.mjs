@@ -27,6 +27,11 @@ const MODULES = [
   ["detectors", "src/modules/antispam/detectors.ts"],
   ["permissions", "src/lib/permissions.ts"],
   ["warnings", "src/lib/warnings.ts"],
+  ["users", "src/lib/users.ts"],
+  ["nexusui", "src/ui/nexus.ts"],
+  ["catalog", "src/commands/catalog.ts"],
+  ["updates", "src/lib/updates.ts"],
+  ["groups", "src/lib/groups.ts"],
 ];
 
 const SUITES = [
@@ -39,6 +44,9 @@ const SUITES = [
   "tests/antispam.test.mjs",
   "tests/permissions.test.mjs",
   "tests/warnings.test.mjs",
+  "tests/nexus.test.mjs",
+  "tests/updates.test.mjs",
+  "tests/cache.test.mjs",
   "tests/inventory.mjs",
 ];
 

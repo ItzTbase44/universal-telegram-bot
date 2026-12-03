@@ -1,9 +1,11 @@
 {
   "public": [
     "start",
+    "menu",
     "help",
     "id",
-    "ping"
+    "ping",
+    "cancel"
   ],
   "group": [
     "rules",
@@ -55,6 +57,8 @@
     "routes",
     "editroute",
     "delroute",
-    "routeinfo"
+    "routeinfo",
+    "admin",
+    "health"
   ]
 }

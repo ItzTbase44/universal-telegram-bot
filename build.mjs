@@ -26,6 +26,7 @@ for (const file of [...(await walk("src")).sort(), "build.mjs"]) {
   hash.update(await readFile(file));
 }
 const SOURCE_HASH = hash.digest("hex").slice(0, 16);
+const VERSION = /version:\s*"([^"]+)"/.exec(await readFile("src/version.ts", "utf8"))?.[1] ?? "unknown";
 
 const TARGETS = [
   // Production Telegram webhook. Must resolve grammY or the build fails.
@@ -73,5 +74,31 @@ for (const target of TARGETS) {
   await writeFile(target.outfile, code);
   console.log(`built ${target.outfile} (${Buffer.byteLength(code)} bytes)`);
 }
+
+// Release manifest. The Base44 function GET endpoint does not return source, so a deployment
+// is only reproducible from git plus this record.
+const { execSync } = await import("node:child_process");
+const bundle = await readFile("dist/telegramWebhook.js");
+const sha256 = createHash("sha256").update(bundle).digest("hex");
+let commit = process.env.GIT_COMMIT ?? "";
+try {
+  if (!commit) commit = execSync("git rev-parse --short HEAD", { cwd: ".", encoding: "utf8" }).trim();
+} catch {
+  commit = "";
+}
+const manifest = {
+  version: VERSION,
+  sourceHash: SOURCE_HASH,
+  bundle: "dist/telegramWebhook.js",
+  bundleBytes: bundle.length,
+  bundleSha256: sha256,
+  gitCommit: commit,
+  builtAt: new Date().toISOString(),
+  function: "telegramWebhook",
+  runtime: "deno",
+  rollback: "rebuild the recorded commit with `node build.mjs`, compare bundleSha256, then POST the bundle to /coding/redeploy-function/telegramWebhook",
+};
+await writeFile("dist/manifest.json", JSON.stringify(manifest, null, 2));
+console.log(`manifest ${sha256.slice(0, 16)} ${bundle.length} bytes commit ${commit || "unrecorded"}`);
 
 console.log(`source hash ${SOURCE_HASH}`);

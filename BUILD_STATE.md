@@ -1,32 +1,33 @@
 # Build state
 
-Production: **0.6.10** · phase 1 · deployed 2026-12-03 · source hash 80cbfdb1f1143f49
-Function: telegramWebhook (same URL, same secret, same bot token, allowed_updates unchanged)
+Production: **0.7.0** · phase 1 · deployed 2026-12-03
+Source hash: 043eaa7bff5d7bb9 · bundle SHA-256 dad7de24ee155acf3c8bcd1a926ecb8fa3eec947269ccad85d55c2f1a1ae1fee
+Bundle: 256,235 bytes · function telegramWebhook (same URL, secret, token, allowed_updates)
 Bot: @ItzGCMbot · owners 8435391488, 9052925280
-Tests: 807 across 20 suites · typecheck clean
+Tests: 872 across 22 suites · typecheck clean
 
 ## Verified live
-- Command menu: 13 private, 3 group, 28 group-admin, 11 owner commands; en/bn/ar
-  descriptions; commands menu button; read back with getMyCommands.
-- Communities: adda group -1005771704485 and Itz Adda channel -1003911836508 registered,
-  bot administrator, automatic discovery on promotion.
-- DNA: snapshots carry the community's own version; button rollback and `/dna restore` both
-  change settings, increment the version, write a snapshot, a journal row and an audit event.
-- Snapshot quarantine: 6 orphans quarantined on the first press, 0 on the second, 10 snapshot
-  rows retained, adda group history intact at versions 9 to 12.
-- Templates: business template applied to the test group, journaled, snapshot written.
+- Command menu: 13 private, 3 group, 28 group-admin, 11 owner; en/bn/ar; read back with getMyCommands.
+- Communities: adda group -1005771704485, Itz Adda channel -1003911836508; bot administrator.
+- DNA: snapshots carry the community version; button rollback and `/dna restore` verified with
+  real settings changes, journal rows and audit events.
+- Snapshot quarantine: 6 orphans quarantined, idempotent, all rows retained.
+- 0.7.0 smoke: /health, /reliability, capability matrix callback and /dna show all processed
+  through the live webhook with no handler error.
 
 ## Automated only
-- Configuration integrity: full round trip plus a single-field patch test for all 16 DNA
-  fields, channel patching, user mapping, fail-closed defaults, orphan filtering.
-- Moderation journaling, forum topic journaling, relay copy journaling.
+- Smart Clone execution and its journal contract (success, refusal, timeout, repeat).
+- Configuration integrity for all 16 DNA fields, channel patch, user mapping, fail-closed defaults.
+- GUARD foundations: raid, shield, captcha, night mode.
+- Moderation, topic and relay journaling.
 
 ## Not verified live
-- Smart Clone execution: needs a second registered group as a source.
-- Forum topic writes: needs Topics enabled in a test group.
-- Moderation: no authorised member to moderate.
-- Forwarding: no forward route configured.
+- Smart Clone execution: needs a second registered group.
+- Forum topic writes: Topics disabled in adda group.
+- Moderation: no consenting test account.
+- Forwarding delivery: no route configured.
 
 ## Open
-- Phase 3 (NEXUS GUARDIAN: GUARD, RELAY, GATE) not started.
-- Broadcast, lockdown, join request, invite link and channel publishing modules are unbuilt.
+- GUARD is not wired to events; RELAY UI and GATE are not built.
+- Broadcast, scheduled publishing, channel publishing, join requests, invite links, lockdown
+  remain unimplemented.

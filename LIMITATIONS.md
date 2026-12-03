@@ -249,3 +249,24 @@ must go through `deps.journal` from the first commit.
 
 Exactly-once is still not claimed. There is no unique constraint in the store, so duplicate
 protection is a read followed by a write and two isolates can both pass it.
+
+## Release reproducibility (build 0.7.0)
+
+The Base44 function GET endpoint returns an entry but not its source, so it is not a backup and
+is not described as one. A deployment is reproduced from git plus `dist/manifest.json`, which
+records the version, source hash, bundle bytes, SHA-256, git commit at build time, timestamp and
+the rollback procedure. Rollback is: check out the recorded commit, run `node build.mjs`, compare
+`bundleSha256`, then POST the bundle to `/coding/redeploy-function/telegramWebhook`. This has
+been exercised by rebuilding the current tree, but a full restore of an older commit into
+production has not been performed, because doing so would replace working functionality.
+
+## NEXUS GUARD status (build 0.7.0)
+
+Implemented and unit tested, not wired and not enabled: anti-raid join-rate assessment, Smart
+Shield levels with bounded action sets, captcha session state machine, night-mode window.
+No incoming event reaches this code yet, so no enforcement can happen from it. It must be wired
+through the action journal before anything acts, and automatic enforcement stays off by default.
+
+Anti-raid currently has no source of join timestamps in production: the bot receives
+`chat_member` updates but does not persist a join history, so a live raid assessment would have
+nothing to measure until that storage exists.

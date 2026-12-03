@@ -8,6 +8,14 @@ import type { Composer, Context } from "grammy/web";
 import type { BotDeps } from "../types";
 import { denyIfNotOwner, escapeHtml } from "../ui/guard";
 import { readBackCommands, planHash, staleCommands } from "../lib/commands";
+import { FEATURES, countByStatus, statusFor, STATUS_ORDER } from "../features/registry";
+
+/** Counts come from the recorded status of every registered feature, never from a guess. */
+function capabilitySummary(): string {
+  const counts = countByStatus(FEATURES.map((f) => f.key));
+  const parts = STATUS_ORDER.filter((s) => counts[s] > 0).map((s) => `${s.toLowerCase()} ${counts[s]}`);
+  return `${FEATURES.length} features · ${parts.join(" · ")}`;
+}
 
 export function registerReliabilityCommand(bot: Composer<Context>, deps: BotDeps): void {
   bot.command("reliability", async (ctx) => {
@@ -55,6 +63,9 @@ export function registerReliabilityCommand(bot: Composer<Context>, deps: BotDeps
       `groups ${groups.length} (${activeGroups} active) · channels ${channels.length} (${activeChannels} active)`,
       `missing permissions: ${missingPermissions}`,
       "",
+      "<b>Capabilities</b>",
+      capabilitySummary(),
+      "",
       "<b>Configuration integrity</b>",
       `snapshots owned by no community: ${orphans.length}` +
         (orphans.length > 0 ? " · quarantined, never a rollback target" : ""),
@@ -73,6 +84,7 @@ export function registerReliabilityCommand(bot: Composer<Context>, deps: BotDeps
       reply_markup: {
         inline_keyboard: [
           [{ text: "🗂 Actions", callback_data: "a:l:recent" }],
+          [{ text: "📋 Capability matrix", callback_data: "rel:c" }],
           ...(orphans.length > 0
             ? [[{ text: "🧹 Quarantine orphan snapshots", callback_data: "rel:q" }]]
             : []),
@@ -116,5 +128,20 @@ export function registerReliabilityCommand(bot: Composer<Context>, deps: BotDeps
         "<i>Records are kept and marked. None was reassigned to a community, because the data cannot prove ownership.</i>",
       { parse_mode: "HTML" },
     ).catch(() => undefined);
+  });
+
+  bot.callbackQuery("rel:c", async (ctx) => {
+    if (await denyIfNotOwner(deps, ctx, "capability matrix")) return;
+    const lines = ["📋 <b>CAPABILITY MATRIX</b>", ""];
+    for (const status of STATUS_ORDER) {
+      const rows = FEATURES.filter((f) => statusFor(f.key).status === status);
+      if (rows.length === 0) continue;
+      lines.push(`<b>${status}</b>`);
+      for (const row of rows) lines.push(`· ${escapeHtml(row.name)} — <i>${escapeHtml(statusFor(row.key).note)}</i>`);
+      lines.push("");
+    }
+    lines.push("<i>Status is evidence-based. A feature is only LIVE_VERIFIED after it answered real Telegram traffic.</i>");
+    await ctx.answerCallbackQuery().catch(() => undefined);
+    await ctx.reply(lines.join("\n"), { parse_mode: "HTML" }).catch(() => undefined);
   });
 }

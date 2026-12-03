@@ -11,6 +11,7 @@ import { isGroupType } from "../lib/telegram";
 import { buildEvent, safeAudit } from "../middleware/audit";
 import { denyIfNotGroupStaff, escapeHtml } from "../ui/guard";
 import { performRollback } from "../lib/rollback";
+import { cloneCommunity } from "../lib/clone";
 import {
   DNA_TO_COLUMN,
   compareDna,
@@ -295,14 +296,27 @@ export function registerDnaCommands(bot: Composer<Context>, deps: BotDeps): void
         );
         return;
       }
-      const patch: Record<string, unknown> = {};
-      for (const [field, value] of Object.entries(sourceDna)) {
-        const column = DNA_TO_COLUMN[field as keyof typeof DNA_TO_COLUMN];
-        if (column) patch[column] = value;
-      }
-      const saved = await deps.groups.patchConfig(chatId, patch, ctx.from!.id);
-      if (!saved) {
-        await ctx.reply("⛔ Clone failed. Nothing was changed.");
+      const clone = await cloneCommunity(
+        { groups: deps.groups, journal: deps.journal },
+        {
+          sourceId,
+          sourceVersion: source.configVersion,
+          targetChatId: chatId,
+          sourceDna,
+          actorId: ctx.from!.id,
+          updateId: Number(ctx.update.update_id ?? 0),
+        },
+      );
+      if (!clone.ok) {
+        await ctx.reply(
+          clone.reason === "uncertain"
+            ? "⚠️ Clone outcome uncertain. Open /dna show before trying again; nothing is resent automatically."
+            : clone.reason === "already"
+              ? "This clone was already applied. Nothing was sent again."
+              : clone.reason === "empty"
+                ? "Nothing to clone: no allowlisted setting differs."
+              : "⛔ Clone failed. Nothing was changed.",
+        );
         return;
       }
       await safeAudit(
@@ -314,11 +328,11 @@ export function registerDnaCommands(bot: Composer<Context>, deps: BotDeps): void
           chatType: "group",
           action: "dna.clone",
           outcome: "allowed",
-          detail: `from ${sourceId}, ${differences.length} settings`,
+          detail: `from ${sourceId}, ${clone.fields} settings`,
         }),
       );
       await ctx.reply(
-        `✅ Cloned ${differences.length} settings from <b>${source.title}</b> into <b>${group.title}</b>.\n` +
+        `✅ Cloned ${clone.fields} settings from <b>${source.title}</b> into <b>${group.title}</b>.\n` +
           "<i>Settings only. No member, message or credential was copied.</i>",
         { parse_mode: "HTML" },
       );

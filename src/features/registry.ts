@@ -31,3 +31,6 @@ export const FEATURES: FeatureModule[] = [
   securityFeature,
   healthFeature,
 ];
+
+export { FEATURE_STATUS, STATUS_ORDER, statusFor, countByStatus } from "./status";
+export type { FeatureStatus, FeatureStatusEntry } from "./status";

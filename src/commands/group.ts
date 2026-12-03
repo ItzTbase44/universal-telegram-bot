@@ -2,7 +2,7 @@ import type { Composer, Context } from "grammy/web";
 import { isGroupType } from "../lib/telegram";
 import { GRANTABLE_ROLES, isGrantable } from "../lib/adminroles";
 import { collectStats, formatCount } from "../lib/groupstats";
-import { LANGUAGES, modeLabel, parseLang, t } from "../lib/i18n";
+import { LANGUAGES, modeLabel, parseLang, t, type Lang } from "../lib/i18n";
 import { authorizeCallback } from "../lib/callbackauth";
 import { parseRole, ROLE_LABELS } from "../lib/permissions";
 import { denyIfNotGroupStaff, escapeHtml } from "../ui/guard";
@@ -279,7 +279,7 @@ export function registerGroupCommands(bot: Composer<Context>, deps: BotDeps): vo
     const group = await requireGroup(ctx, deps, "/setlang");
     if (!group) return;
     const value = (ctx.match ?? "").toString().trim().toLowerCase();
-    if (!LANGUAGES.includes(value as "en" | "bn")) {
+    if (!LANGUAGES.includes(value as Lang)) {
       await ctx.reply(`Use /setlang ${LANGUAGES.join("|")}.`);
       return;
     }

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.6.4 — 2026-12-03 (Smart Clone, discovery audit)
+
+- Smart Clone: `/dna clone <source id>` previews the difference between two registered
+  communities and applies it only with `confirm`. The requester must administer both
+  sides; only whitelisted settings move, so no member, message or credential is copied.
+- Discovery now writes its audit rows. They were being dropped because the event writer
+  requires an explicit kind, which the shared helper did not supply.
+
+## 0.6.3 — 2026-12-03 (Phase 2: channels verified, discovery, Arabic)
+
+- Channel registration verified live: /addchannel resolved the channel through Telegram,
+  read both memberships and wrote the row only because the bot is an administrator.
+- Automatic discovery: my_chat_member now registers a channel or group the moment the bot
+  is promoted, and disconnects it when administrator status is lost. No id to type, and
+  the person who added the bot gets a private panel button.
+- Arabic is a real group language now. /setlang ar was rejected before, which is why the
+  Arabic screens appeared only in the community views. The group screens have an Arabic
+  table, and unknown keys still fall back to English.
+- Refusal replies can no longer fail an update when the sender's chat is unreachable.
+- DNA snapshots confirmed on real changes: three snapshots and three version increments
+  from three real settings changes.
+- 643 tests across 17 suites.
+
 ## 0.6.2 — 2026-12-03 (Phase 2: DNA, bounded execution, timeouts)
 
 - Added `/dna`: Community DNA snapshots, history, comparison, restore, export and
@@ -70,7 +93,7 @@ itself and every concurrent miss in a chat spent another on the group configurat
 - Every unbuilt module is labelled with its phase instead of faking a control.
 - 119 new tests; 488 total across 11 suites.
 
-Production is build **0.6.2**. Everything below marked "source" is committed but not
+Production is build **0.6.4**. Everything below marked "source" is committed but not
 deployed, and the live bot does not expose it.
 
 ## Unreleased — build 1.0.0 (source only)

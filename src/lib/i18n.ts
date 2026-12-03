@@ -2,12 +2,13 @@
 // the limitation is documented rather than implied away. An unknown value resolves to
 // English, so a bad setting never produces empty output.
 
-export type Lang = "en" | "bn";
+export type Lang = "en" | "bn" | "ar";
 
-export const LANGUAGES: Lang[] = ["en", "bn"];
+export const LANGUAGES: Lang[] = ["en", "bn", "ar"];
 
 export function parseLang(value: unknown): Lang {
-  return String(value ?? "").trim().toLowerCase() === "bn" ? "bn" : "en";
+  const raw = String(value ?? "").trim().toLowerCase();
+  return raw === "bn" || raw === "ar" ? raw : "en";
 }
 
 const EN: Record<string, string> = {
@@ -72,8 +73,39 @@ const BN: Record<string, string> = {
   owner_protected: "মালিক, সুরক্ষিত",
 };
 
+const AR: Record<string, string> = {
+  group_info: "معلومات المجموعة",
+  admins: "المشرفون",
+  settings: "الإعدادات",
+  stats: "الإحصاءات",
+  language: "اللغة",
+  status: "الحالة",
+  members: "الأعضاء",
+  description: "الوصف",
+  registered: "مسجّلة",
+  config_version: "إصدار الإعدادات",
+  features: "الميزات",
+  moderation: "الإشراف",
+  warnings: "التحذيرات",
+  filters: "الفلاتر",
+  welcome: "الترحيب",
+  recent_actions: "آخر إجراءات المشرفين",
+  unavailable: "غير متاح",
+  unverified: "غير مُتحقَّق",
+  none: "لا شيء",
+  on: "مُفعّل",
+  off: "مُعطّل",
+  dry: "تجريبي",
+  active: "نشط",
+  disabled: "معطّل",
+  bot_permissions: "صلاحيات البوت",
+  custom_roles: "أدوار مخصّصة",
+  telegram_admins: "مشرفو تيليجرام",
+  owner_protected: "المالك، محمي",
+};
+
 export function t(lang: Lang, key: string): string {
-  const table = lang === "bn" ? BN : EN;
+  const table = lang === "bn" ? BN : lang === "ar" ? AR : EN;
   return table[key] ?? EN[key] ?? key;
 }
 

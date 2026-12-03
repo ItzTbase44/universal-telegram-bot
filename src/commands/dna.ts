@@ -46,7 +46,7 @@ export function registerDnaCommands(bot: Composer<Context>, deps: BotDeps): void
         detail: "not a Telegram administrator",
       }),
     );
-    await ctx.reply("⛔ Only a Telegram administrator of this community can do that.");
+    await ctx.reply("⛔ Only a Telegram administrator of this community can do that.").catch(() => undefined);
     return true;
   }
 
@@ -87,7 +87,7 @@ export function registerDnaCommands(bot: Composer<Context>, deps: BotDeps): void
 
     const group = await deps.groups.getGroup(chatId);
     if (!group) {
-      await ctx.reply("⛔ This community is not registered. Use /register in the group first.");
+      await ctx.reply("⛔ This community is not registered. Use /register in the group first.").catch(() => undefined);
       return;
     }
     const current = dnaFromGroup(group as unknown as Record<string, unknown>);
@@ -105,7 +105,7 @@ export function registerDnaCommands(bot: Composer<Context>, deps: BotDeps): void
         `Anti-spam: ${group.antispamMode} · Filters: ${group.filterMode} · Moderation: ${group.moderationMode}`,
         `Welcome: ${group.welcomeEnabled ? "on" : "off"} · Goodbye: ${group.goodbyeEnabled ? "on" : "off"}`,
         "",
-        "<i>history · compare &lt;a&gt; &lt;b&gt; · restore &lt;version&gt; · export · import &lt;json&gt;</i>",
+        "<i>history · compare &lt;a&gt; &lt;b&gt; · restore &lt;version&gt; · export · import &lt;json&gt; · clone &lt;source id&gt;</i>",
       ];
       await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
       return;
@@ -233,6 +233,82 @@ export function registerDnaCommands(bot: Composer<Context>, deps: BotDeps): void
       return;
     }
 
-    await ctx.reply("Unknown action. Use: show, history, compare, restore, export, import.");
+
+    if (action === "clone") {
+      const parts = tail.split(/\s+/).filter(Boolean);
+      const sourceId = Number(parts[0]);
+      const confirmed = (parts[1] ?? "").toLowerCase() === "confirm";
+      if (!Number.isFinite(sourceId)) {
+        await ctx.reply("Use /dna clone <source chat id> to preview, then add confirm to apply.");
+        return;
+      }
+      if (sourceId === chatId) {
+        await ctx.reply("⛔ Source and target are the same community.");
+        return;
+      }
+      // The person must administer both sides. Cloning is a write on the target and a
+      // read of the source, so both checks are required.
+      let sourceAdmin = false;
+      try {
+        const member = await ctx.api.getChatMember(sourceId, ctx.from!.id);
+        sourceAdmin = isAdminStatus((member as unknown as Record<string, unknown>).status);
+      } catch {
+        sourceAdmin = false;
+      }
+      if (!sourceAdmin) {
+        await ctx.reply("⛔ You must be an administrator of the source community as well.");
+        return;
+      }
+      const source = await deps.groups.getGroup(sourceId);
+      if (!source) {
+        await ctx.reply("⛔ That source community is not registered with this bot.");
+        return;
+      }
+      const sourceDna = dnaFromGroup(source as unknown as Record<string, unknown>);
+      const differences = compareDna(current, sourceDna);
+      if (differences.length === 0) {
+        await ctx.reply("Nothing to clone: the settings already match.");
+        return;
+      }
+      if (!confirmed) {
+        await ctx.reply(
+          `🧬 <b>Clone preview</b>\n${source.title} → ${group.title}\n\n` +
+            `${renderDifferences(differences)}\n\n` +
+            `<i>Send /dna clone ${sourceId} confirm to apply these ${differences.length} settings.</i>`,
+          { parse_mode: "HTML" },
+        );
+        return;
+      }
+      const patch: Record<string, unknown> = {};
+      for (const [field, value] of Object.entries(sourceDna)) {
+        const column = DNA_TO_COLUMN[field as keyof typeof DNA_TO_COLUMN];
+        if (column) patch[column] = value;
+      }
+      const saved = await deps.groups.patchConfig(chatId, patch, ctx.from!.id);
+      if (!saved) {
+        await ctx.reply("⛔ Clone failed. Nothing was changed.");
+        return;
+      }
+      await safeAudit(
+        deps,
+        buildEvent(deps, {
+          actorId: ctx.from!.id,
+          actorUsername: ctx.from?.username ?? null,
+          chatId,
+          chatType: "group",
+          action: "dna.clone",
+          outcome: "allowed",
+          detail: `from ${sourceId}, ${differences.length} settings`,
+        }),
+      );
+      await ctx.reply(
+        `✅ Cloned ${differences.length} settings from <b>${source.title}</b> into <b>${group.title}</b>.\n` +
+          "<i>Settings only. No member, message or credential was copied.</i>",
+        { parse_mode: "HTML" },
+      );
+      return;
+    }
+
+    await ctx.reply("Unknown action. Use: show, history, compare, restore, export, import, clone.");
   });
 }

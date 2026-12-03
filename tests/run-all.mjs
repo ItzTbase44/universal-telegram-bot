@@ -36,6 +36,8 @@ const MODULES = [
   ["communities", "src/commands/communities.ts"],
   ["concurrency", "src/lib/concurrency.ts"],
   ["dna", "src/lib/dna.ts"],
+  ["i18n", "src/lib/i18n.ts"],
+  ["discovery", "src/features/discovery.ts"],
 ];
 
 const SUITES = [
@@ -54,6 +56,7 @@ const SUITES = [
   "tests/community.test.mjs",
   "tests/concurrency.test.mjs",
   "tests/dna.test.mjs",
+  "tests/discovery.test.mjs",
   "tests/inventory.mjs",
 ];
 

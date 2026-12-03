@@ -17,7 +17,7 @@ check("english string present", t("en", "group_info").length > 0);
 check("bengali string differs", t("bn", "group_info") !== t("en", "group_info"));
 check("unknown key returns the key, not empty", t("en", "no_such_key") === "no_such_key");
 check("mode labels resolve", modeLabel("en", "dry") === "dry" && modeLabel("en", "weird") === "off");
-check("two languages registered", LANGUAGES.length === 2);
+check("three languages registered", LANGUAGES.length === 3 && LANGUAGES.includes("ar"));
 
 console.log("statistics honesty");
 {

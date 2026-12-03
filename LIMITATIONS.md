@@ -124,3 +124,17 @@ Not implemented, and not shown as working buttons anywhere:
 
 Concurrency limits are per instance. They are not a distributed queue and they do not
 raise the database ceiling.
+
+## Channel verification (2026-12-03, build 0.6.3)
+
+Verified live against the channel "Itz Adda" (-1003911836508): the bot is an
+administrator with post, edit, delete, invite and restrict rights; the channel creator is
+user 9052925280, and 8435391488 is not a member of that channel, so only the creator can
+pass a channel administrator check there. Registration wrote one row with
+permissions_ok true and member_count 2. Directory, panel, Permission Doctor, name search
+and the favourite were exercised; a non-member pressing the panel is refused and the
+refusal is audited.
+
+Still not implemented: Smart Clone, guided templates with activation preview, forum topic
+management, interactive compare and rollback buttons, and an action journal with an
+Uncertain state. None of them appear as working controls.

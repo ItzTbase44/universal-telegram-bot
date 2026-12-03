@@ -141,6 +141,7 @@ export function registerModerationCommands(bot: Composer<Context>, deps: BotDeps
     const result = await executeModeration(
       moderationApi(ctx),
       {
+        journal: deps.journal,
         groups: deps.groups,
         restrictions: deps.restrictions,
         moderationLog: deps.moderationLog,

@@ -232,10 +232,16 @@ export class ConfigVersionRepository {
     config: Record<string, unknown>;
     changedBy: number;
     reason: string;
+    /**
+     * The community's own configuration version. Snapshots used to be numbered from a private
+     * counter, so a group at version 9 had a snapshot labelled version 1 and rollback could not
+     * target anything the interface displayed.
+     */
+    version?: number;
   }): Promise<number | null> {
     try {
       const previous = await this.latest(input.chatId);
-      const version = Number(previous?.version ?? 0) + 1;
+      const version = Number(input.version ?? Number(previous?.version ?? 0) + 1);
       await this.client.create({
         chat_id: input.chatId,
         version,

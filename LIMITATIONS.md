@@ -154,3 +154,42 @@ is documented rather than claimed away.
 Journaled today: template application, DNA rollback, topic create/edit/delete. Not yet
 journaled: moderation actions (mute, ban, kick), channel posts, forwarding delivery and
 broadcasts. Those still rely on their own duplicate protection, which is weaker.
+
+## DNA rollback: the bug and what remains (build 0.6.9)
+
+Root cause, found by tracing rather than guessing. `patchConfig` merged the incoming patch
+into the camelCase `GroupConfig` and then handed that object to `toGroupConfig`, which reads
+snake_case columns. Every column the patch did not touch came back as its default, so the
+returned and cached config had `chatId: 0` and an empty title, and the DNA snapshot written on
+every configuration change was stored against chat id 0. `history()` therefore found no
+versions for a real chat and rollback stopped at `resolve` before any write. The preview looked
+correct only because it compared live settings against a snapshot it had already failed to
+find. A second defect sat on top: snapshots were numbered from their own counter, so a
+community at version 9 had a snapshot labelled version 1.
+
+Both are fixed and verified live on adda group: `/setlang en` moved the community to v10 and
+stored snapshot 10; the button rollback to snapshot 9 restored Bengali and produced v11,
+snapshot 11, a `dna.rollback COMPLETED` journal row and an audit event; `/dna restore 10`
+returned the group to English as v12 with the same evidence.
+
+Not repaired: six snapshot rows written before 0.6.8 carry chat id 0 and cannot be attributed
+to a community. They are unreachable by any query the bot makes and were left in place rather
+than deleted. Configuration history before build 0.6.9 is therefore incomplete.
+
+## Action journal coverage (build 0.6.9)
+
+Journaled: template application, DNA rollback, forum topic create/edit/delete, and the
+moderation executor (delete, mute, unmute, ban, kick, unban). A moderation timeout is now
+recorded UNCERTAIN and is not retried automatically; a confirmed rejection stays FAILED.
+
+Live-verified journaled operations: template apply, DNA rollback. Moderation journaling is
+covered by unit tests and by the shared journal suite, but has not been exercised against a
+real member, because there is no authorised subject to moderate.
+
+Not yet journaled: channel publishing and editing, auto forwarding and content copying,
+broadcasts, scheduled publishing, join request approval and rejection, community lockdown,
+Smart Clone application, and future AI actions. Those paths keep their existing duplicate
+protection, which is weaker than the journal.
+
+Exactly-once is still not claimed anywhere. There is no unique constraint, so the duplicate
+check is a read followed by a write and two isolates can both pass it.

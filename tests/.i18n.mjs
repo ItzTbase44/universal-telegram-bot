@@ -1,7 +1,8 @@
 // src/lib/i18n.ts
-var LANGUAGES = ["en", "bn"];
+var LANGUAGES = ["en", "bn", "ar"];
 function parseLang(value) {
-  return String(value ?? "").trim().toLowerCase() === "bn" ? "bn" : "en";
+  const raw = String(value ?? "").trim().toLowerCase();
+  return raw === "bn" || raw === "ar" ? raw : "en";
 }
 var EN = {
   group_info: "Group information",
@@ -63,8 +64,38 @@ var BN = {
   telegram_admins: "\u099F\u09C7\u09B2\u09BF\u0997\u09CD\u09B0\u09BE\u09AE \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8",
   owner_protected: "\u09AE\u09BE\u09B2\u09BF\u0995, \u09B8\u09C1\u09B0\u0995\u09CD\u09B7\u09BF\u09A4"
 };
+var AR = {
+  group_info: "\u0645\u0639\u0644\u0648\u0645\u0627\u062A \u0627\u0644\u0645\u062C\u0645\u0648\u0639\u0629",
+  admins: "\u0627\u0644\u0645\u0634\u0631\u0641\u0648\u0646",
+  settings: "\u0627\u0644\u0625\u0639\u062F\u0627\u062F\u0627\u062A",
+  stats: "\u0627\u0644\u0625\u062D\u0635\u0627\u0621\u0627\u062A",
+  language: "\u0627\u0644\u0644\u063A\u0629",
+  status: "\u0627\u0644\u062D\u0627\u0644\u0629",
+  members: "\u0627\u0644\u0623\u0639\u0636\u0627\u0621",
+  description: "\u0627\u0644\u0648\u0635\u0641",
+  registered: "\u0645\u0633\u062C\u0651\u0644\u0629",
+  config_version: "\u0625\u0635\u062F\u0627\u0631 \u0627\u0644\u0625\u0639\u062F\u0627\u062F\u0627\u062A",
+  features: "\u0627\u0644\u0645\u064A\u0632\u0627\u062A",
+  moderation: "\u0627\u0644\u0625\u0634\u0631\u0627\u0641",
+  warnings: "\u0627\u0644\u062A\u062D\u0630\u064A\u0631\u0627\u062A",
+  filters: "\u0627\u0644\u0641\u0644\u0627\u062A\u0631",
+  welcome: "\u0627\u0644\u062A\u0631\u062D\u064A\u0628",
+  recent_actions: "\u0622\u062E\u0631 \u0625\u062C\u0631\u0627\u0621\u0627\u062A \u0627\u0644\u0645\u0634\u0631\u0641\u064A\u0646",
+  unavailable: "\u063A\u064A\u0631 \u0645\u062A\u0627\u062D",
+  unverified: "\u063A\u064A\u0631 \u0645\u064F\u062A\u062D\u0642\u064E\u0651\u0642",
+  none: "\u0644\u0627 \u0634\u064A\u0621",
+  on: "\u0645\u064F\u0641\u0639\u0651\u0644",
+  off: "\u0645\u064F\u0639\u0637\u0651\u0644",
+  dry: "\u062A\u062C\u0631\u064A\u0628\u064A",
+  active: "\u0646\u0634\u0637",
+  disabled: "\u0645\u0639\u0637\u0651\u0644",
+  bot_permissions: "\u0635\u0644\u0627\u062D\u064A\u0627\u062A \u0627\u0644\u0628\u0648\u062A",
+  custom_roles: "\u0623\u062F\u0648\u0627\u0631 \u0645\u062E\u0635\u0651\u0635\u0629",
+  telegram_admins: "\u0645\u0634\u0631\u0641\u0648 \u062A\u064A\u0644\u064A\u062C\u0631\u0627\u0645",
+  owner_protected: "\u0627\u0644\u0645\u0627\u0644\u0643\u060C \u0645\u062D\u0645\u064A"
+};
 function t(lang, key) {
-  const table = lang === "bn" ? BN : EN;
+  const table = lang === "bn" ? BN : lang === "ar" ? AR : EN;
   return table[key] ?? EN[key] ?? key;
 }
 function modeLabel(lang, value) {

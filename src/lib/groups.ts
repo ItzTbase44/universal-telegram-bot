@@ -52,7 +52,7 @@ export interface GroupConfig {
   goodbyeText: string;
   welcomeCleanup: boolean;
   welcomeRulesButton: boolean;
-  language: "en" | "bn";
+  language: "en" | "bn" | "ar";
   description: string;
   memberCount: number;
   memberCountAt: string;
@@ -91,6 +91,11 @@ export const ENFORCE_TTL_MS = 15_000;
  */
 export const DETECT_TTL_MS = 300_000;
 const MAX_CACHE_ENTRIES = 200;
+
+function parseLanguage(value: unknown): "en" | "bn" | "ar" {
+  const raw = String(value ?? "").trim().toLowerCase();
+  return raw === "bn" || raw === "ar" ? raw : "en";
+}
 
 function num(value: unknown, fallback: number): number {
   const parsed = Number(value);
@@ -212,7 +217,7 @@ export function toGroupConfig(record: Record<string, unknown>): GroupConfig {
     goodbyeText: String(record.goodbye_text ?? ""),
     welcomeCleanup: record.welcome_cleanup === true,
     welcomeRulesButton: record.welcome_rules_button === true,
-    language: String(record.language ?? "").trim().toLowerCase() === "bn" ? "bn" : "en",
+    language: parseLanguage(record.language),
     description: String(record.description ?? ""),
     memberCount: num(record.member_count, 0),
     memberCountAt: String(record.member_count_at ?? ""),
@@ -231,6 +236,77 @@ export function toGroupConfig(record: Record<string, unknown>): GroupConfig {
     registeredAt: String(record.registered_at ?? ""),
     updatedBy: record.updated_by == null ? null : Number(record.updated_by),
     updatedAt: String(record.updated_at ?? ""),
+  };
+}
+
+/**
+ * GroupConfig back to column names.
+ *
+ * patchConfig used to hand a camelCase object straight to toGroupConfig, which reads
+ * snake_case columns. Every unpatched column therefore came back as its default: chatId 0,
+ * an empty title, and protection settings reset in the cache and in the DNA snapshot that
+ * the change triggered. That is the bug that made configuration rollback impossible, because
+ * no snapshot was ever stored against a real chat id.
+ */
+export function groupToRecord(config: GroupConfig): Record<string, unknown> {
+  return {
+    id: config.id,
+    chat_id: config.chatId,
+    title: config.title,
+    chat_type: config.chatType,
+    status: config.status,
+    dry_run: config.dryRun,
+    enforcement_enabled: config.enforcementEnabled,
+    antispam_enabled: config.antispamEnabled,
+    antispam_mode: config.antispamMode,
+    flood_window_seconds: config.floodWindowSeconds,
+    flood_max_messages: config.floodMaxMessages,
+    duplicate_window_seconds: config.duplicateWindowSeconds,
+    duplicate_max_repeats: config.duplicateMaxRepeats,
+    max_mentions: config.maxMentions,
+    max_emojis: config.maxEmojis,
+    max_punctuation_run: config.maxPunctuationRun,
+    max_chars: config.maxChars,
+    new_member_grace_seconds: config.newMemberGraceSeconds,
+    filter_mode: config.filterMode,
+    link_policy: config.linkPolicy,
+    block_invites: config.blockInvites,
+    block_contacts: config.blockContacts,
+    block_forwards: config.blockForwards,
+    max_links: config.maxLinks,
+    block_stickers: config.blockStickers,
+    block_gifs: config.blockGifs,
+    block_documents: config.blockDocuments,
+    block_photos: config.blockPhotos,
+    block_videos: config.blockVideos,
+    moderation_mode: config.moderationMode,
+    warn_action: config.warnAction,
+    warn_action_minutes: config.warnActionMinutes,
+    mute_default_minutes: config.muteDefaultMinutes,
+    appeals_enabled: config.appealsEnabled,
+    goodbye_enabled: config.goodbyeEnabled,
+    goodbye_text: config.goodbyeText,
+    welcome_cleanup: config.welcomeCleanup,
+    welcome_rules_button: config.welcomeRulesButton,
+    language: config.language,
+    description: config.description,
+    member_count: config.memberCount,
+    member_count_at: config.memberCountAt,
+    notifications_enabled: config.notificationsEnabled,
+    antilink_enabled: config.antilinkEnabled,
+    welcome_enabled: config.welcomeEnabled,
+    welcome_text: config.welcomeText,
+    rules_text: config.rulesText,
+    warn_limit: config.warnLimit,
+    warn_expiry_days: config.warnExpiryDays,
+    config_version: config.configVersion,
+    permissions_ok: config.permissionsOk,
+    permissions_detail: config.permissionsDetail,
+    permissions_checked_at: config.permissionsCheckedAt,
+    registered_by: config.registeredBy,
+    registered_at: config.registeredAt,
+    updated_by: config.updatedBy,
+    updated_at: config.updatedAt,
   };
 }
 
@@ -445,11 +521,12 @@ export class GroupRepository {
       updated_at: updatedAt,
     });
     const next = toGroupConfig({
-      ...current,
+      ...groupToRecord(current),
       ...patch,
       config_version: current.configVersion + 1,
+      updated_by: actorId,
       updated_at: updatedAt,
-    } as unknown as Record<string, unknown>);
+    });
     cacheSet(chatId, next, Date.now());
     if (this.onConfigChange) {
       try {

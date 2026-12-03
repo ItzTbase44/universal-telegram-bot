@@ -13,6 +13,7 @@ import type { RestrictionRepository } from "../../lib/restrictions";
 import type { ModerationLogRepository } from "../../lib/moderation-log";
 import { expiryFrom, untilSeconds } from "./duration";
 import { idempotencyKey, planAction, type ModerationAction } from "./plan";
+import { classifyFailure, newActionRef, type ActionJournal } from "../../lib/journal";
 
 export interface MemberInfo {
   status: string;
@@ -34,6 +35,8 @@ export interface ModerationApi {
 }
 
 export interface ModerationDeps {
+  /** Optional so existing tests keep working; production always supplies it. */
+  journal?: ActionJournal;
   groups: GroupRepository;
   restrictions: RestrictionRepository;
   moderationLog: ModerationLogRepository;
@@ -150,7 +153,10 @@ async function runGuarded(
   }
 
   const until = untilSeconds(intent.durationMinutes);
-  try {
+
+  // The Telegram call runs inside the journal, so a timeout is recorded as UNCERTAIN and is
+  // never retried automatically. A confirmed rejection stays FAILED.
+  const execute = async (): Promise<{ ok: true }> => {
     switch (intent.action) {
       case "delete":
         if (intent.messageId === null) {
@@ -177,10 +183,53 @@ async function runGuarded(
       default:
         throw new Error(`unsupported action ${String(intent.action)}`);
     }
-  } catch (error) {
-    const message = String(error).slice(0, 160);
-    await record(deps, intent, key, "error", `telegram rejected the action: ${message}`, intent.durationMinutes, false, message);
-    return { outcome: "error", reason: message, telegramOk: false };
+    return { ok: true };
+  };
+
+  const journalled = deps.journal
+    ? await deps.journal.run(
+        {
+          actionRef: newActionRef("m"),
+          updateId: intent.updateId,
+          actorId: intent.actorId,
+          chatId: intent.chatId,
+          engine: "moderation",
+          actionType: `member.${String(intent.action)}`,
+          args: { target: intent.targetId, minutes: intent.durationMinutes, message: intent.messageId },
+          risk: intent.action === "delete" ? "irreversible" : "material",
+          authStatus: "telegram_administrator",
+          idempotencyKey: `moderation:${key}`,
+        },
+        execute,
+      )
+    : await execute().then(
+        (value) => ({ ok: true as const, state: "COMPLETED" as const, value, actionRef: "" }),
+        (error: unknown) => ({
+          ok: false as const,
+          state: classifyFailure(error),
+          error: String((error as { description?: string })?.description ?? error),
+          actionRef: "",
+        }),
+      );
+
+  if (!journalled.ok) {
+    const message = String(journalled.error).slice(0, 160);
+    const uncertain = journalled.state === "UNCERTAIN" || journalled.state === "REFUSED";
+    await record(
+      deps,
+      intent,
+      key,
+      "error",
+      uncertain ? `outcome unknown, not retried: ${message}` : `telegram rejected the action: ${message}`,
+      intent.durationMinutes,
+      false,
+      message,
+    );
+    return {
+      outcome: "error",
+      reason: uncertain ? `outcome unknown, not retried: ${message}` : message,
+      telegramOk: false,
+    };
   }
 
   const eventId = await record(

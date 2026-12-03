@@ -57,6 +57,56 @@ function idempotencyKey(chatId, targetId, action, updateId) {
   return `${chatId}:${targetId}:${action}:${updateId}`;
 }
 
+// src/lib/journal.ts
+function classifyFailure(error) {
+  const message = String(
+    error?.description ?? error?.message ?? error ?? ""
+  ).toLowerCase();
+  if (!message) return "UNCERTAIN";
+  const definite = [
+    "bad request",
+    "not enough rights",
+    "chat not found",
+    "user not found",
+    "message to edit not found",
+    "message can't be deleted",
+    "forbidden",
+    "bot was blocked",
+    "have no rights",
+    "not a member",
+    "topic_closed",
+    "topic closed",
+    "chat_write_forbidden",
+    "message is too long",
+    "too many requests"
+  ];
+  if (definite.some((needle) => message.includes(needle))) return "FAILED";
+  const uncertain = [
+    "timeout",
+    "timed out",
+    "aborted",
+    "etimedout",
+    "econnreset",
+    "socket",
+    "network",
+    "fetch failed",
+    "internal server error",
+    "bad gateway",
+    "gateway timeout",
+    "service unavailable",
+    "502",
+    "503",
+    "504"
+  ];
+  if (uncertain.some((needle) => message.includes(needle))) return "UNCERTAIN";
+  return "UNCERTAIN";
+}
+function newActionRef(prefix, now = Date.now(), random = Math.random()) {
+  const time = now.toString(36).slice(-6);
+  const noise = Math.floor(random * 46656).toString(36).padStart(3, "0");
+  return `${prefix}${time}${noise}`.slice(0, 16);
+}
+
 // src/modules/moderation/executor.ts
 function isStaffStatus(status) {
   return status === "administrator" || status === "creator";
@@ -121,7 +171,7 @@ async function runGuarded(api, deps, intent, key) {
     return { outcome: "dry", reason: plan.reason, telegramOk: false };
   }
   const until = untilSeconds(intent.durationMinutes);
-  try {
+  const execute = async () => {
     switch (intent.action) {
       case "delete":
         if (intent.messageId === null) {
@@ -148,10 +198,49 @@ async function runGuarded(api, deps, intent, key) {
       default:
         throw new Error(`unsupported action ${String(intent.action)}`);
     }
-  } catch (error) {
-    const message = String(error).slice(0, 160);
-    await record(deps, intent, key, "error", `telegram rejected the action: ${message}`, intent.durationMinutes, false, message);
-    return { outcome: "error", reason: message, telegramOk: false };
+    return { ok: true };
+  };
+  const journalled = deps.journal ? await deps.journal.run(
+    {
+      actionRef: newActionRef("m"),
+      updateId: intent.updateId,
+      actorId: intent.actorId,
+      chatId: intent.chatId,
+      engine: "moderation",
+      actionType: `member.${String(intent.action)}`,
+      args: { target: intent.targetId, minutes: intent.durationMinutes, message: intent.messageId },
+      risk: intent.action === "delete" ? "irreversible" : "material",
+      authStatus: "telegram_administrator",
+      idempotencyKey: `moderation:${key}`
+    },
+    execute
+  ) : await execute().then(
+    (value) => ({ ok: true, state: "COMPLETED", value, actionRef: "" }),
+    (error) => ({
+      ok: false,
+      state: classifyFailure(error),
+      error: String(error?.description ?? error),
+      actionRef: ""
+    })
+  );
+  if (!journalled.ok) {
+    const message = String(journalled.error).slice(0, 160);
+    const uncertain = journalled.state === "UNCERTAIN" || journalled.state === "REFUSED";
+    await record(
+      deps,
+      intent,
+      key,
+      "error",
+      uncertain ? `outcome unknown, not retried: ${message}` : `telegram rejected the action: ${message}`,
+      intent.durationMinutes,
+      false,
+      message
+    );
+    return {
+      outcome: "error",
+      reason: uncertain ? `outcome unknown, not retried: ${message}` : message,
+      telegramOk: false
+    };
   }
   const eventId = await record(
     deps,

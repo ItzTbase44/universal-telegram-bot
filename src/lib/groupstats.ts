@@ -69,7 +69,7 @@ export async function collectStats(clients: StatsClients, chatId: number): Promi
   };
 }
 
-export function formatCount(lang: "en" | "bn", stat: StatCount): string {
+export function formatCount(lang: "en" | "bn" | "ar", stat: StatCount): string {
   if (!stat.exact) return `${stat.value}+ (${lang === "bn" ? "যাচাই হয়নি" : "unverified"})`;
   return String(stat.value);
 }

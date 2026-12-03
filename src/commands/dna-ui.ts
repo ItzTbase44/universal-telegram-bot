@@ -15,7 +15,8 @@ import {
   renderDifferences,
   type Dna,
 } from "../lib/dna";
-import { newActionRef } from "../lib/journal";
+import { performRollback } from "../lib/rollback";
+import type { RollbackStage } from "../lib/rollback";
 
 function isAdminStatus(status: unknown): boolean {
   const value = String(status ?? "");
@@ -27,6 +28,25 @@ export function registerDnaCallbacks(bot: Composer<Context>, deps: BotDeps): voi
   async function versionRow(chatId: number, version: number) {
     const rows = await deps.configVersions.history(chatId, 50);
     return rows.find((row) => Number(row.version) === version) ?? null;
+  }
+
+  /** A sanitized record of exactly how far a rollback got before it stopped. */
+  async function traceFailure(
+    ctx: Context,
+    deps: BotDeps,
+    chatId: number,
+    version: number,
+    stage: RollbackStage | "thrown",
+    detail: string,
+  ): Promise<void> {
+    await deps.systemEvents({
+      kind: "system",
+      actorId: ctx.from?.id ?? null,
+      chatId,
+      action: "dna.rollback.fail",
+      outcome: "error",
+      detail: `v${version} stage=${stage} ${detail}`.slice(0, 240),
+    }).catch(() => undefined);
   }
 
   async function guard(ctx: Context, chatId: number): Promise<boolean> {
@@ -199,52 +219,45 @@ export function registerDnaCallbacks(bot: Composer<Context>, deps: BotDeps): voi
     const chatId = Number(match[1]);
     const version = Number(match[2]);
     if (!(await guard(ctx, chatId))) return;
-    const row = await versionRow(chatId, version);
-    const target = row ? parseDna(row.config) : null;
-    if (!target) {
-      await ctx.answerCallbackQuery({ text: "Version not found.", show_alert: true }).catch(() => undefined);
-      return;
-    }
-    const patch: Record<string, unknown> = {};
-    for (const [field, value] of Object.entries(target)) {
-      const column = DNA_TO_COLUMN[field as keyof typeof DNA_TO_COLUMN];
-      if (column) patch[column] = value;
-    }
-    const outcome = await deps.journal.run(
-      {
-        actionRef: newActionRef("d"),
-        updateId: ctx.update.update_id ?? null,
-        actorId: ctx.from!.id,
+
+    let result;
+    try {
+      result = await performRollback(deps, {
         chatId,
-        engine: "community",
-        actionType: "dna.rollback",
-        args: { version, settings: Object.keys(patch).length },
-        risk: "material",
-        authStatus: "telegram_administrator",
-        idempotencyKey: `dna:rollback:${chatId}:${version}:${ctx.update.update_id ?? 0}`,
-      },
-      async () => {
-        const saved = await deps.groups.patchConfig(chatId, patch, ctx.from!.id);
-        if (!saved) throw new Error("configuration write failed");
-        return { version: saved.configVersion };
-      },
-    );
-    if (!outcome.ok) {
-      await ctx.answerCallbackQuery({ text: `Not restored: ${outcome.state}`, show_alert: true }).catch(() => undefined);
+        version,
+        actorId: ctx.from!.id,
+        updateId: ctx.update.update_id ?? null,
+      });
+    } catch (error) {
+      await traceFailure(ctx, deps, chatId, version, "thrown", String(error));
+      await ctx.answerCallbackQuery({ text: "Rollback failed. The failure was recorded.", show_alert: true }).catch(() => undefined);
       return;
     }
+
+    if (!result.ok) {
+      await traceFailure(ctx, deps, chatId, version, result.stage, `${result.state ?? ""} ${result.error ?? ""}`.trim());
+      await ctx
+        .answerCallbackQuery({
+          text: `Not restored at ${result.stage}: ${result.error ?? result.state ?? "unknown"}`.slice(0, 190),
+          show_alert: true,
+        })
+        .catch(() => undefined);
+      return;
+    }
+
     await deps.systemEvents({
       kind: "system",
       actorId: ctx.from!.id,
       chatId,
       action: "dna.rollback",
       outcome: "allowed",
-      detail: `restored v${version} as v${(outcome.value as { version: number }).version}`,
+      detail: `restored v${version} as v${result.newVersion} (${result.settings} settings)`,
     }).catch(() => undefined);
+
     await ctx.answerCallbackQuery({ text: "Restored.", show_alert: false }).catch(() => undefined);
     await ctx
       .editMessageText(
-        `✅ Restored v${version}. Configuration is now <b>v${(outcome.value as { version: number }).version}</b>.\n` +
+        `✅ Restored v${version}. Configuration is now <b>v${result.newVersion}</b> (${result.settings} settings).\n` +
           "<i>Settings only. Messages and members cannot be recovered.</i>",
         { parse_mode: "HTML" },
       )

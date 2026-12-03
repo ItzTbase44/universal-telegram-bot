@@ -9,7 +9,8 @@ import type { Composer, Context } from "grammy/web";
 import type { BotDeps } from "../types";
 import { isGroupType } from "../lib/telegram";
 import { buildEvent, safeAudit } from "../middleware/audit";
-import { denyIfNotGroupStaff } from "../ui/guard";
+import { denyIfNotGroupStaff, escapeHtml } from "../ui/guard";
+import { performRollback } from "../lib/rollback";
 import {
   DNA_TO_COLUMN,
   compareDna,
@@ -167,24 +168,31 @@ export function registerDnaCommands(bot: Composer<Context>, deps: BotDeps): void
 
     if (action === "restore") {
       const version = Number(tail.split(/\s+/)[0]);
-      const snapshot = Number.isFinite(version) ? (await deps.configVersions.history(chatId, 50)).find((r) => Number(r.version) === version) ?? null : null;
-      if (!snapshot) {
-        await ctx.reply("⛔ Unknown version. Use /dna history.");
+      if (!Number.isFinite(version)) {
+        await ctx.reply("Use /dna restore <version>. See /dna history.");
         return;
       }
-      const target = parseDna(snapshot.config);
-      if (!target) {
-        await ctx.reply("⛔ That snapshot is unreadable. Nothing was changed.");
-        return;
-      }
-      const patch: Record<string, unknown> = {};
-      for (const [field, value] of Object.entries(target)) {
-        const column = DNA_TO_COLUMN[field as keyof typeof DNA_TO_COLUMN];
-        if (column) patch[column] = value;
-      }
-      const saved = await deps.groups.patchConfig(chatId, patch, ctx.from!.id);
-      if (!saved) {
-        await ctx.reply("⛔ Restore failed. Nothing was changed.");
+      const result = await performRollback(deps, {
+        chatId,
+        version,
+        actorId: ctx.from!.id,
+        updateId: ctx.update.update_id ?? null,
+        reason: "text_command",
+      });
+      if (!result.ok) {
+        await deps.systemEvents({
+          kind: "system",
+          actorId: ctx.from?.id ?? null,
+          chatId,
+          action: "dna.rollback.fail",
+          outcome: "error",
+          detail: `v${version} stage=${result.stage} ${result.state ?? ""} ${result.error ?? ""}`.slice(0, 240),
+        }).catch(() => undefined);
+        await ctx.reply(
+          `⛔ Restore stopped at <b>${escapeHtml(result.stage)}</b>: ${escapeHtml(result.error ?? result.state ?? "unknown")}\n` +
+            "<i>Nothing was changed.</i>",
+          { parse_mode: "HTML" },
+        );
         return;
       }
       await safeAudit(
@@ -196,12 +204,12 @@ export function registerDnaCommands(bot: Composer<Context>, deps: BotDeps): void
           chatType: "group",
           action: "dna.restore",
           outcome: "allowed",
-          detail: `restored version ${version}`,
+          detail: `restored version ${version} as ${result.newVersion}`,
         }),
       );
       await ctx.reply(
-        `✅ Restored v${version} into <b>${group.title}</b>.\n` +
-          "<i>Settings only. Deleted messages, removed members and past activity cannot be recovered.</i>",
+        `✅ Restored version ${version}. Configuration is now <b>v${result.newVersion}</b> (${result.settings} settings).\n` +
+          "<i>Settings only. Messages and members cannot be recovered.</i>",
         { parse_mode: "HTML" },
       );
       return;

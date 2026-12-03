@@ -164,6 +164,7 @@ function bindRequestEntities(request: Request): void {
       config: dnaFromGroup(group as unknown as Record<string, unknown>) as Record<string, unknown>,
       changedBy: actorId,
       reason: "settings_change",
+      version: group.configVersion,
     });
   };
   deps.configVersions = new ConfigVersionRepository(

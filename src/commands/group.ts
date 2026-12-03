@@ -62,7 +62,7 @@ export function registerGroupCommands(bot: Composer<Context>, deps: BotDeps): vo
   bot.command("groupinfo", async (ctx) => {
     const group = await requireGroup(ctx, deps, "/groupinfo");
     if (!group) return;
-    const lang = group.language;
+    const lang = parseLang(group.language);
     const live = await liveInfo(ctx);
 
     await ctx.reply(

@@ -25,6 +25,7 @@ import { registerTopicCommands } from "./topics";
 import { registerSyncCommand } from "./sync";
 import { registerReliabilityCommand } from "./reliability";
 import { registerGuardCommands } from "./guard";
+import { registerGateCommands } from "./gate";
 
 export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
   registerNexusCommands(bot, deps);
@@ -38,6 +39,7 @@ export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
   registerSyncCommand(bot, deps);
   registerReliabilityCommand(bot, deps);
   registerGuardCommands(bot, deps);
+  registerGateCommands(bot, deps);
   registerStart(bot, deps);
   registerHelp(bot, deps);
   registerId(bot, deps);

@@ -40,7 +40,7 @@ export const FEATURE_STATUS: Record<string, FeatureStatusEntry> = {
   scheduled: { status: "NOT_IMPLEMENTED", note: "durable scheduler not built" },
   broadcast: { status: "NOT_IMPLEMENTED", note: "stub only; must not be activated" },
   ai: { status: "NOT_IMPLEMENTED", note: "NEXUS AI not built" },
-  security: { status: "INTEGRATION_TESTED", note: "journal, owner console, GUARD event path wired; enforcement off, captcha and night schedule not operational" },
+  security: { status: "INTEGRATION_TESTED", note: "journal, owner console, GUARD events, GATE join requests; enforcement and captcha restrictions off" },
   health: { status: "LIVE_VERIFIED", note: "health and reliability views answered live" },
 };
 

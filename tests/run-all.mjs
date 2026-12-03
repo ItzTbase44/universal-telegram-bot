@@ -45,6 +45,8 @@ const MODULES = [
   ["events", "src/lib/events.ts"],
   ["evidence", "src/modules/guard/evidence.ts"],
   ["mode", "src/modules/guard/mode.ts"],
+  ["gate", "src/lib/gate.ts"],
+  ["isolation", "src/lib/test-isolation.ts"],
 
   ["raid", "src/modules/guard/raid.ts"],
   ["shield", "src/modules/guard/shield.ts"],
@@ -75,6 +77,7 @@ const SUITES = [
   "tests/clone.test.mjs",
   "tests/guard.test.mjs",
   "tests/guard-integration.test.mjs",
+  "tests/gate.test.mjs",
   "tests/events.test.mjs",
   "tests/community.test.mjs",
   "tests/concurrency.test.mjs",

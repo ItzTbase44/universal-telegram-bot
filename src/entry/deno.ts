@@ -5,6 +5,8 @@ import { createClientFromRequest } from "@base44/sdk";
 import { MembershipEvidence } from "../modules/guard/evidence";
 import type { EvidenceClient } from "../modules/guard/evidence";
 import { SecurityModeStore } from "../modules/guard/mode";
+import { JoinRequestStore } from "../lib/gate";
+import type { GateClient } from "../lib/gate";
 import { createBot } from "../bot";
 import { loadConfig, missingConfig } from "../config";
 import { createLogger } from "../lib/logger";
@@ -119,6 +121,7 @@ const deps: BotDeps = {
   systemEvents: async () => undefined,
   membership: null as unknown as MembershipEvidence,
   securityModes: null as unknown as SecurityModeStore,
+  gate: null as unknown as JoinRequestStore,
   systemEventsRead: async () => [],
   moderationAudit: async () => undefined,
 };
@@ -532,6 +535,10 @@ function bindRequestEntities(request: Request): void {
   );
   deps.securityModes = new SecurityModeStore(
     entities.TelegramSystemEvent as unknown as EvidenceClient,
+    (entry) => deps.systemEvents(entry),
+  );
+  deps.gate = new JoinRequestStore(
+    entities.TelegramSystemEvent as unknown as GateClient,
     (entry) => deps.systemEvents(entry),
   );
   deps.systemEventsRead = async ({ chatId, limit }) => {

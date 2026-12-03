@@ -8,6 +8,7 @@ import type { BotDeps } from "../types";
 import { classifyMembership, normalizeUpdate } from "../lib/events";
 import { assessRaid, DEFAULT_RAID_THRESHOLDS } from "../modules/guard/raid";
 import { decideShield } from "../modules/guard/shield";
+import { contextLabel, shouldNotifyOwners } from "../lib/test-isolation";
 
 /** One notification per community and level per 10 minutes, per isolate. */
 const INCIDENT_COOLDOWN_MS = 10 * 60 * 1000;
@@ -86,7 +87,7 @@ export function guardMembershipEvents(deps: BotDeps): MiddlewareFn {
         chatId: membership.chatId,
         action: `guard.raid.${raid.level}`,
         outcome: "info",
-        detail: `${raid.joinsInWindow} joins in ${DEFAULT_RAID_THRESHOLDS.windowSeconds}s, shield ${shield.mode}`,
+        detail: `${raid.joinsInWindow} joins in ${DEFAULT_RAID_THRESHOLDS.windowSeconds}s, shield ${shield.mode}, ${contextLabel(membership.chatId)}`,
       }).catch(() => undefined);
 
       const notice =
@@ -94,8 +95,11 @@ export function guardMembershipEvents(deps: BotDeps): MiddlewareFn {
         `${raid.joinsInWindow} joins in ${DEFAULT_RAID_THRESHOLDS.windowSeconds}s (${raid.perMinute}/min).\n` +
         `Shield level: <b>${shield.mode}</b>. Nothing was enforced.\n` +
         "<i>Review with /guard. No member was restricted.</i>";
-      for (const ownerId of deps.config.ownerIds) {
-        await ctx.api.sendMessage(ownerId, notice, { parse_mode: "HTML" }).catch(() => undefined);
+      // A synthetic probe must not wake the owners; its incident is still recorded above.
+      if (shouldNotifyOwners(membership.chatId)) {
+        for (const ownerId of deps.config.ownerIds) {
+          await ctx.api.sendMessage(ownerId, notice, { parse_mode: "HTML" }).catch(() => undefined);
+        }
       }
 
       deps.log.warn("raid incident recorded", { chat: membership.chatId, level: raid.level });

@@ -1650,7 +1650,7 @@ var FEATURE_STATUS = {
   scheduled: { status: "NOT_IMPLEMENTED", note: "durable scheduler not built" },
   broadcast: { status: "NOT_IMPLEMENTED", note: "stub only; must not be activated" },
   ai: { status: "NOT_IMPLEMENTED", note: "NEXUS AI not built" },
-  security: { status: "UNIT_TESTED", note: "journal, owner console, Guard raid/shield/captcha/night logic; not wired to events" },
+  security: { status: "INTEGRATION_TESTED", note: "journal, owner console, GUARD event path wired; enforcement off, captcha and night schedule not operational" },
   health: { status: "LIVE_VERIFIED", note: "health and reliability views answered live" }
 };
 function statusFor(key) {

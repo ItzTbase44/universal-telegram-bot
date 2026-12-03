@@ -312,3 +312,46 @@ NEXUS RELAY interface and delivery engine beyond the existing copy path, NEXUS G
 processing, invite link management, durable scheduler, broadcast, channel publishing, lockdown.
 `chat_join_request` is normalized but will never arrive until `allowed_updates` includes it,
 which requires explicit owner approval.
+
+## Webhook update subscription (build 0.7.2)
+
+`allowed_updates` is now `message`, `callback_query`, `my_chat_member`, `chat_member`,
+`chat_join_request`, set with the same URL and secret and `drop_pending_updates: false`, then
+verified with getWebhookInfo. `chat_join_request` was added with explicit owner approval.
+`edited_message`, `channel_post` and `edited_channel_post` remain absent, so edited messages and
+channel posts are still not delivered; adding them needs separate approval.
+
+## NEXUS GATE limits (build 0.7.2)
+
+The bot can only show join requests it actually observed. Telegram does not expose pending
+request history, so a request made before this build, or while the bot was down, is invisible.
+A stored request is evidence, never proof: another administrator may have decided it already,
+and a decision is therefore re-verified by Telegram itself. Live proof of the failure path:
+approving a user with no request produced `gate.approve` FAILED with `HIDE_REQUESTER_MISSING`,
+which is a definite refusal and was not retried.
+
+Invite links are shown once to the administrator who created them and are never stored, because
+a stored invite link is a stored credential. The consequence is honest and inconvenient: the bot
+cannot revoke a link it created earlier, since revocation needs the link string. Revocation is
+not offered in the interface rather than offered and broken.
+
+Automatic approval defaults to manual review. The automatic path exists and is journaled, but no
+community has it enabled, so no automatic approval has ever run in production. Approval
+scheduling needs the durable scheduler that this platform does not provide.
+
+## Synthetic test isolation (build 0.7.2)
+
+The reserved id range -1009999999000..-1009999999999 is TEST context. Test incidents are still
+recorded, but they no longer notify owners, and test chats are excluded from production counts.
+The eleven probe records already in the system-event trail from build 0.7.1 are retained and
+identifiable by chat id; they are excluded from statistics rather than deleted. No deletion of
+historical records has happened and none will happen without explicit approval.
+
+## Scheduler (build 0.7.2, unchanged decision)
+
+There is no durable scheduler on this platform, so nothing is scheduled: no night-mode lock or
+unlock, no scheduled forwarding, no recurring reports, no NEXUS FLOW automation. Timers inside
+the function are per-request and cannot survive it, and using incoming updates as a clock would
+be fake scheduling. Telegram-native expiry is used where it genuinely exists (invite link expiry,
+join request staleness). A backend-only architecture proposal for a real queue is the next step;
+no infrastructure has been purchased or provisioned.

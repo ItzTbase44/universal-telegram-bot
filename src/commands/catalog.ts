@@ -15,6 +15,7 @@ export interface CommandSpec {
 const DESCRIPTIONS: Record<string, string> = {
   start: "Start the bot and show your Telegram ID",
   guard: "Security center: mode, anti-raid evidence, incidents",
+  gate: "Join requests, approval policy, invite links",
   help: "Show available commands",
   menu: "Open the NEXUS main menu",
   cancel: "Cancel the current operation",

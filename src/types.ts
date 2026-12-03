@@ -15,6 +15,7 @@ import type { GroupRepository } from "./lib/groups";
 import type { AuditRepository } from "./lib/audit-log";
 import type { MembershipEvidence } from "./modules/guard/evidence";
 import type { SecurityModeStore } from "./modules/guard/mode";
+import type { JoinRequestStore } from "./lib/gate";
 import type { WarningRepository } from "./lib/warnings";
 import type { FilterRepository } from "./lib/filters";
 import type { RestrictionRepository } from "./lib/restrictions";
@@ -177,6 +178,8 @@ export interface BotDeps {
   membership: MembershipEvidence;
   /** Per-community security mode, event-sourced so no schema change is needed. */
   securityModes: SecurityModeStore;
+  /** Join requests, approval policy and invite validation. */
+  gate: JoinRequestStore;
   /** Read-only view of system events for the guard incident list. */
   systemEventsRead: (query: { chatId: number; limit: number }) => Promise<
     Array<{ action: string; at: string; detail: string }>

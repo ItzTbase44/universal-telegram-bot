@@ -270,3 +270,45 @@ through the action journal before anything acts, and automatic enforcement stays
 Anti-raid currently has no source of join timestamps in production: the bot receives
 `chat_member` updates but does not persist a join history, so a live raid assessment would have
 nothing to measure until that storage exists.
+
+## Event intelligence cost (build 0.7.1)
+
+Every incoming update passes the guard middleware, which returns immediately unless the update
+carries `chat_member` or `my_chat_member`. A membership event costs one configuration read for
+the security mode, one evidence write, and one bounded evidence read for the raid window: three
+database operations, against a budget of roughly 70 `entity_list` calls per minute. An ordinary
+message costs none of these.
+
+The evidence store reuses the existing system-event trail rather than a new entity, so there is
+no migration and no new read endpoint, but it also means evidence shares that entity's retention
+(180 days) and its query cost. One read per assessment is bounded to 50 rows and trimmed locally,
+so cost does not grow with history; it does not aggregate in the database, so a very busy
+community samples rather than counts exhaustively.
+
+## Membership evidence honesty (build 0.7.1)
+
+`empty` means no joins have been observed since evidence recording began. It is not a statement
+that the community is safe, and the guard screen says so. `unavailable` disables the assessment
+instead of being read as safety. Because the store is populated from observed transitions, a
+community that was raided before this build has no history of it.
+
+## GUARD capability status (build 0.7.1)
+
+Operational: membership transition recording, join-rate assessment, raid incidents, owner
+notifications, per-community security mode, `/guard` overview and incident history.
+
+Not operational, and labelled as such in the interface: captcha restriction (needs a consenting
+test account and a journaled restriction path), night-mode scheduling (no durable scheduler on
+this platform), automatic enforcement (nothing calls the enforcement path; selecting
+ENFORCEMENT stores a preference but cannot act), Smart Shield transitions persisted over time
+(the level is computed per request, not stored as history).
+
+Incidents are recorded as evidence, not as actions, so they are not written to the action
+journal. Anything that changes a member's state must be journaled, and no such action exists yet.
+
+## Still unimplemented (build 0.7.1)
+
+NEXUS RELAY interface and delivery engine beyond the existing copy path, NEXUS GATE join-request
+processing, invite link management, durable scheduler, broadcast, channel publishing, lockdown.
+`chat_join_request` is normalized but will never arrive until `allowed_updates` includes it,
+which requires explicit owner approval.

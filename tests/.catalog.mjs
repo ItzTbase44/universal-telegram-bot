@@ -16,6 +16,7 @@ var scopes_default = {
     "appeal"
   ],
   groupAdmin: [
+    "guard",
     "warn",
     "warnings",
     "unwarn",
@@ -76,6 +77,7 @@ var scopes_default = {
 // src/commands/catalog.ts
 var DESCRIPTIONS = {
   start: "Start the bot and show your Telegram ID",
+  guard: "Security center: mode, anti-raid evidence, incidents",
   help: "Show available commands",
   menu: "Open the NEXUS main menu",
   cancel: "Cancel the current operation",

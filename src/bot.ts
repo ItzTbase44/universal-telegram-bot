@@ -3,6 +3,7 @@ import type { BotFullInfo } from "grammy/types";
 import { registerCommands } from "./commands";
 import { FEATURES } from "./features/registry";
 import { auditInbound } from "./middleware/audit";
+import { guardMembershipEvents } from "./middleware/guard-events";
 import type { BotDeps } from "./types";
 
 export interface CreateBotOptions {
@@ -19,6 +20,7 @@ export function createBot(deps: BotDeps, options: CreateBotOptions = {}): Bot {
   if (options.botInfo) bot.botInfo = options.botInfo;
 
   bot.use(auditInbound(deps));
+  bot.use(guardMembershipEvents(deps));
   registerCommands(bot, deps);
 
   for (const feature of FEATURES) {

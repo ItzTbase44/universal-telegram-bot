@@ -15,6 +15,7 @@
     "appeal"
   ],
   "groupAdmin": [
+    "guard",
     "warn",
     "warnings",
     "unwarn",

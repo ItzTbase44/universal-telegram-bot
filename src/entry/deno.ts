@@ -2,6 +2,9 @@
 // Telegram calls this URL on every update, so it must answer fast, reject anything
 // without the webhook secret, and claim each update durably before doing any work.
 import { createClientFromRequest } from "@base44/sdk";
+import { MembershipEvidence } from "../modules/guard/evidence";
+import type { EvidenceClient } from "../modules/guard/evidence";
+import { SecurityModeStore } from "../modules/guard/mode";
 import { createBot } from "../bot";
 import { loadConfig, missingConfig } from "../config";
 import { createLogger } from "../lib/logger";
@@ -114,6 +117,9 @@ const deps: BotDeps = {
   forwardEvents: null as unknown as ForwardEventRepository,
   users: null as unknown as UserRepository,
   systemEvents: async () => undefined,
+  membership: null as unknown as MembershipEvidence,
+  securityModes: null as unknown as SecurityModeStore,
+  systemEventsRead: async () => [],
   moderationAudit: async () => undefined,
 };
 
@@ -519,6 +525,26 @@ function bindRequestEntities(request: Request): void {
         });
       }
     },
+  };
+  deps.membership = new MembershipEvidence(
+    entities.TelegramSystemEvent as unknown as EvidenceClient,
+    (entry) => deps.systemEvents(entry),
+  );
+  deps.securityModes = new SecurityModeStore(
+    entities.TelegramSystemEvent as unknown as EvidenceClient,
+    (entry) => deps.systemEvents(entry),
+  );
+  deps.systemEventsRead = async ({ chatId, limit }) => {
+    try {
+      const page = await entities.TelegramSystemEvent.filter({ chat_id: chatId }, { limit, sort: "-at" });
+      return (page?.items ?? []).map((row: Record<string, unknown>) => ({
+        action: String(row.action ?? ""),
+        at: String(row.at ?? ""),
+        detail: String(row.detail ?? ""),
+      }));
+    } catch {
+      return [];
+    }
   };
   deps.systemEvents = async (entry) => {
     try {

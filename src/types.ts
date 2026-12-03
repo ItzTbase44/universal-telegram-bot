@@ -13,6 +13,8 @@ import type { Logger } from "./lib/logger";
 import type { BuildInfo } from "./version";
 import type { GroupRepository } from "./lib/groups";
 import type { AuditRepository } from "./lib/audit-log";
+import type { MembershipEvidence } from "./modules/guard/evidence";
+import type { SecurityModeStore } from "./modules/guard/mode";
 import type { WarningRepository } from "./lib/warnings";
 import type { FilterRepository } from "./lib/filters";
 import type { RestrictionRepository } from "./lib/restrictions";
@@ -171,6 +173,14 @@ export interface BotDeps {
   users: UserRepository;
   /** Audit trail for privileged and lifecycle actions. */
   systemEvents: SystemEventSink;
+  /** Membership evidence observed by the bot. Anti-raid measures this, not a guess. */
+  membership: MembershipEvidence;
+  /** Per-community security mode, event-sourced so no schema change is needed. */
+  securityModes: SecurityModeStore;
+  /** Read-only view of system events for the guard incident list. */
+  systemEventsRead: (query: { chatId: number; limit: number }) => Promise<
+    Array<{ action: string; at: string; detail: string }>
+  >;
 }
 
 export interface FeatureModule {

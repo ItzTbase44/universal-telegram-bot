@@ -24,6 +24,7 @@ import { registerTemplateCommands } from "./templates";
 import { registerTopicCommands } from "./topics";
 import { registerSyncCommand } from "./sync";
 import { registerReliabilityCommand } from "./reliability";
+import { registerGuardCommands } from "./guard";
 
 export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
   registerNexusCommands(bot, deps);
@@ -36,6 +37,7 @@ export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
   registerTopicCommands(bot, deps);
   registerSyncCommand(bot, deps);
   registerReliabilityCommand(bot, deps);
+  registerGuardCommands(bot, deps);
   registerStart(bot, deps);
   registerHelp(bot, deps);
   registerId(bot, deps);

@@ -38,6 +38,7 @@ export const COMMAND_REGISTRY: CommandSpec[] = [
   c("addchannel", ["private", "owner"], "Connect a channel", "চ্যানেল সংযুক্ত করুন", "ربط قناة"),
   c("config", ["private", "groupAdmin"], "Community configuration", "কমিউনিটি কনফিগ", "إعدادات المجتمع"),
   c("permissions", ["private", "groupAdmin"], "Permission Doctor", "পারমিশন ডক্টর", "طبيب الصلاحيات"),
+  c("guard", ["groupAdmin"], "Security center", "নিরাপত্তা কেন্দ্র", "مركز الأمان"),
   c("dna", ["private", "groupAdmin"], "Community DNA and history", "কমিউনিটি DNA ও ইতিহাস", "الحمض الرقمي والسجل"),
   c("settings", ["private", "groupAdmin"], "Settings", "সেটিংস", "الإعدادات"),
   c("id", ["private"], "Show Telegram identifiers", "টেলিগ্রাম আইডি দেখুন", "عرض المعرّفات"),

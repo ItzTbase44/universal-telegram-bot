@@ -1,3 +1,12 @@
+export interface RuntimeCounters {
+  received: number;
+  claimed: number;
+  duplicates: number;
+  ignored: number;
+  refused: number;
+  handlerFailures: number;
+}
+
 import type { Composer, Context } from "grammy/web";
 import type { AppConfig } from "./config";
 import type { Logger } from "./lib/logger";
@@ -134,6 +143,8 @@ export interface BotDeps {
   communityAccess: CommunityAccessRepository;
   favorites: FavoriteRepository;
   configVersions: ConfigVersionRepository;
+  /** Per-isolate request counters. Live signal, never presented as history. */
+  counters: RuntimeCounters;
   /** Bounded counters used by /groupstats. */
   statsClients: StatsClients;
   /** Channel configuration, isolated from group configuration. */

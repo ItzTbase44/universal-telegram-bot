@@ -368,6 +368,7 @@ export class GroupRepository {
     chatType: string;
     actorId: number;
     permissions: BotPermissionReport;
+    memberCount?: number | null;
   }): Promise<{ created: boolean; group: GroupConfig }> {
     const now = new Date().toISOString();
     const existing = await this.fetchGroup(input.chatId);
@@ -385,6 +386,9 @@ export class GroupRepository {
       permissions_checked_at: now,
       updated_by: input.actorId,
       updated_at: now,
+      ...(typeof input.memberCount === "number"
+        ? { member_count: input.memberCount, member_count_at: now }
+        : {}),
     };
 
     let group: GroupConfig;

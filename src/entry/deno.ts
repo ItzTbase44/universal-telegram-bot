@@ -47,6 +47,21 @@ const audit = async (event: AuditEvent): Promise<void> => {
 // client is built from the request. Every request in an isolate uses an equivalent
 // service-role client for this app, so a concurrent rebind cannot change what a
 // handler is permitted to read or write.
+/**
+ * Per-isolate request counters. They are a live signal, not a durable statistic: a cold
+ * start resets them, and they are never presented as history.
+ */
+const counters = {
+  received: 0,
+  claimed: 0,
+  duplicates: 0,
+  ignored: 0,
+  refused: 0,
+  handlerFailures: 0,
+};
+let lastOverloadAlertAt = 0;
+const OVERLOAD_ALERT_INTERVAL_MS = 10 * 60_000;
+
 const deps: BotDeps = {
   config,
   audit,
@@ -66,6 +81,7 @@ const deps: BotDeps = {
   communityAccess: null as unknown as CommunityAccessRepository,
   favorites: null as unknown as FavoriteRepository,
   configVersions: null as unknown as ConfigVersionRepository,
+  counters,
   statsClients: null as unknown as StatsClients,
   channels: null as unknown as ChannelRepository,
   channelPosts: null as unknown as ChannelPostRepository,
@@ -223,23 +239,15 @@ function bindRequestEntities(request: Request): void {
   };
 }
 
-/**
- * Per-isolate request counters. They are a live signal, not a durable statistic: a cold
- * start resets them, and they are never presented as history.
- */
-const counters = {
-  received: 0,
-  claimed: 0,
-  duplicates: 0,
-  ignored: 0,
-  refused: 0,
-  handlerFailures: 0,
-};
-let lastOverloadAlertAt = 0;
-const OVERLOAD_ALERT_INTERVAL_MS = 10 * 60_000;
+
 
 /** Tells the owner once per ten minutes that the bot is refusing updates. */
-async function alertOverload(reason: string): Promise<void> {
+async function alertOverload(reason: string, record?: () => Promise<unknown>): Promise<void> {
+  if (record) {
+    // Best effort: the store that is rate limited may reject this too, and that must
+    // not change the response or throw inside the handler.
+    void record().catch(() => undefined);
+  }
   const now = Date.now();
   if (now - lastOverloadAlertAt < OVERLOAD_ALERT_INTERVAL_MS) return;
   lastOverloadAlertAt = now;
@@ -388,7 +396,16 @@ Deno.serve(async (req) => {
 
   if (claim.outcome === "unavailable") {
     counters.refused += 1;
-    void alertOverload(String(claim.reason ?? "claim_store_unavailable"));
+    void alertOverload(String(claim.reason ?? "claim_store_unavailable"), () =>
+      deps.systemEvents({
+        kind: "system",
+        actorId: null,
+        chatId: null,
+        action: "claim_store_unavailable",
+        outcome: "denied",
+        detail: String(claim.reason ?? "").slice(0, 200),
+      }),
+    );
     // Fail closed: processing without a durable claim would risk a duplicate send.
     log.error("claim store unavailable, refusing update", { update_id: updateId, reason: claim.reason });
     return json({ ok: false, error: "claim_store_unavailable", reason: claim.reason }, 503);

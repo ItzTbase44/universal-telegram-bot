@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.1 — 2026-12-03 (Phase 2 live verification and hardening)
+
+Live verification against a real supergroup exposed one real bug and fixed it: Telegram
+omits `can_send_messages` for administrators, so the doctor reported a false "cannot send"
+for every correctly promoted bot. Administrators and creators now count as able to post,
+and only a genuine restriction reports the gap.
+
+- Registration stores the member count from `getChatMemberCount`; the community panel
+  shows a live count and falls back to the stored one, never to a guess.
+- `/health` now reports community totals (active, disconnected, missing permissions) and
+  this instance's counters, labelled as per-instance so they are not read as history.
+- A refused claim writes a durable rate-limit incident to `TelegramSystemEvent` on a best
+  effort basis, alongside the throttled owner alert.
+- LIMITATIONS.md now states the claim mechanism's exact guarantee: at-most-once
+  processing, not exactly-once actions, with the crash window described.
+- 585 tests across 14 suites.
+
 ## 0.6.0 — 2026-12-03 (NEXUS Phase 2: community engine)
 
 - Added NEXUS COMMUNITY: `/communities` directory with kind filters, five-per-page
@@ -43,7 +60,7 @@ itself and every concurrent miss in a chat spent another on the group configurat
 - Every unbuilt module is labelled with its phase instead of faking a control.
 - 119 new tests; 488 total across 11 suites.
 
-Production is build **0.6.0**. Everything below marked "source" is committed but not
+Production is build **0.6.1**. Everything below marked "source" is committed but not
 deployed, and the live bot does not expose it.
 
 ## Unreleased — build 1.0.0 (source only)

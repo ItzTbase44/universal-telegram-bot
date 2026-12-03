@@ -504,7 +504,15 @@ export function registerCommunityCommands(bot: Composer<Context>, deps: BotDeps)
     const botRights = await getRights(ctx, chatId, ctx.me.id);
     const report = evaluateDoctor({ chatType: row.chatType, bot: botRights, user: userRights });
     const favorite = await deps.favorites.isFavorite(userId, chatId);
-    const view = renderCommunity(lang, row, report, favorite);
+    // A live count when Telegram answers, the stored one otherwise. Never invented.
+    let liveCount: number | null = null;
+    try {
+      liveCount = await ctx.api.getChatMemberCount(chatId);
+    } catch {
+      liveCount = null;
+    }
+    const shown: CommunityRow = { ...row, memberCount: liveCount ?? row.memberCount };
+    const view = renderCommunity(lang, shown, report, favorite);
     const extra = { reply_markup: { inline_keyboard: view.buttons } };
     if (edit && ctx.callbackQuery?.message) {
       try {

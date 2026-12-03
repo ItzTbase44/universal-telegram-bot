@@ -90,8 +90,13 @@ function holds(rights: ChatRights | null, capability: Capability): boolean {
   if (!rights) return false;
   if (rights.status === "creator") return true;
   if (RIGHT_FOR[capability] === "can_send_messages") {
-    // A plain member may send unless restricted; a channel has no such right.
-    return rights.can_send_messages === true || rights.status === "member";
+    // Telegram omits can_send_messages for administrators and creators because they can
+    // always post, so the status decides first and the flag only breaks a restriction.
+    if (rights.status === "administrator" || rights.status === "creator" || rights.status === "member") {
+      return true;
+    }
+    if (rights.status === "restricted") return rights.can_send_messages === true;
+    return false;
   }
   return rights[RIGHT_FOR[capability]] === true;
 }

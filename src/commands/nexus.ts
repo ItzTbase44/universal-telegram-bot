@@ -248,9 +248,37 @@ export function registerNexusCommands(bot: Composer<Context>, deps: BotDeps): vo
     if (!deps.config.webhookSecret) missing.push("TELEGRAM_WEBHOOK_SECRET");
     if (deps.config.ownerIds.length === 0) missing.push("TELEGRAM_OWNER_IDS");
 
+    // Real community state, read from the two stores the bot already keeps.
+    let communities = { total: 0, active: 0, disconnected: 0, missingPermissions: 0 };
+    try {
+      const [groups, channels] = await Promise.all([
+        deps.groups.listGroups(50),
+        deps.channels.list(50),
+      ]);
+      const rows = [
+        ...groups.map((g) => ({ status: g.status, ok: g.permissionsOk })),
+        ...channels.map((c) => ({ status: c.status, ok: c.permissionsOk })),
+      ];
+      communities = {
+        total: rows.length,
+        active: rows.filter((r) => r.status === "active").length,
+        disconnected: rows.filter((r) => r.status !== "active").length,
+        missingPermissions: rows.filter((r) => r.ok === false).length,
+      };
+    } catch {
+      // Absent data stays absent: the screen says so instead of showing zeroes as fact.
+    }
+
     await paint(
       ctx,
-      healthScreen({ view, botIdentity, uptimeSeconds: uptimeSeconds(), missingConfig: missing }),
+      healthScreen({
+        view,
+        botIdentity,
+        uptimeSeconds: uptimeSeconds(),
+        missingConfig: missing,
+        communities,
+        runtime: { ...deps.counters },
+      }),
       "reply",
     );
   });

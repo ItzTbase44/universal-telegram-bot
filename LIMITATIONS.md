@@ -80,3 +80,26 @@ The remaining one list per update cannot be removed on this platform: entities h
 unique constraint, client-supplied record ids are ignored, and the only conditional bulk
 primitive is capped at 25 calls per minute. Anything that claimed without a read would have
 to trust process memory, which would break the at-most-once guarantee across instances.
+
+## What the update claim actually guarantees (verified 2026-12-03)
+
+The claim is **at-most-once processing, not exactly-once action execution**. Concretely:
+
+- Two simultaneous deliveries of one update id insert two rows and then read; both reads
+  see both rows and the deterministic order picks one winner, so only one handler runs.
+  This was exercised with concurrent deliveries against the live function.
+- A duplicate of a finished update is refused with `already_terminal` before any handler
+  runs. A duplicate of an in-flight update loses to the fresher row.
+- Create-first costs one extra row per duplicate delivery. The retention job removes them.
+- If a worker dies after claiming and before finishing, the row stays `processing` until
+  its 120 second lease looks stale; a later delivery of the same update then claims
+  afresh and runs the handler again. **Processing is therefore at-least-once across a
+  crash**, and an action already performed by the dead worker can be performed twice.
+- No external action is retried by the bot itself. Nothing replays a Telegram call after
+  a failure, and an uncertain delivery is recorded as `failed` rather than re-attempted,
+  because a second attempt is indistinguishable from a duplicate to the receiving chat.
+- Actions that carry an idempotency key (moderation events) keep it, so the same logical
+  action recorded twice is visible as such in the audit trail rather than silently
+  doubling a counter.
+- The guarantee is per update id. It is not a distributed lock, and it does not make a
+  sequence of actions atomic.

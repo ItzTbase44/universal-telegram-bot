@@ -97,6 +97,13 @@ export const groupsFeature: FeatureModule = {
 
       const chatId = ctx.chat!.id;
       const permissions = await verifyBotPermissions(ctx.api, chatId, ctx.me.id);
+      // A real count at registration time, or null. Never a guess.
+      let memberCount: number | null = null;
+      try {
+        memberCount = await ctx.api.getChatMemberCount(chatId);
+      } catch {
+        memberCount = null;
+      }
 
       try {
         const { created, group } = await deps.groups.registerGroup({
@@ -105,6 +112,7 @@ export const groupsFeature: FeatureModule = {
           chatType: ctx.chat!.type,
           actorId: ctx.from!.id,
           permissions,
+          memberCount,
         });
 
         await deps.moderationAudit({

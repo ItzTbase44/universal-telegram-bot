@@ -27,6 +27,13 @@ check("a plain member is present but not admin", plainMember.botPresent === true
 check("a plain member is told to promote", plainMember.fixes.some((f) => f.includes("Promote")));
 check("a plain member misses destructive rights", plainMember.missing.includes("delete_messages"));
 
+// --- doctor: administrators can always post ---------------------------------
+const adminNoFlag = evaluateDoctor({ chatType: "supergroup", bot: { status: "administrator", can_delete_messages: true }, user: adminAll });
+check("an administrator can send even without the flag", adminNoFlag.missing.includes("send_messages") === false);
+const restricted = evaluateDoctor({ chatType: "supergroup", bot: { status: "restricted", can_send_messages: false, can_delete_messages: true }, user: adminAll });
+check("a restricted bot is reported as unable to send", restricted.missing.includes("send_messages"));
+check("a restricted bot is told to unmute", restricted.fixes.some((f) => f.includes("unmute")));
+
 // --- doctor: full rights -----------------------------------------------------
 const healthy = evaluateDoctor({ chatType: "supergroup", bot: adminAll, user: adminAll });
 check("full rights pass", healthy.ok === true);

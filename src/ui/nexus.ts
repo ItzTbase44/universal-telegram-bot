@@ -635,7 +635,12 @@ export function resolveNexusScreen(view: NexusView, data: string): Screen | null
   return null;
 }
 
-export function healthScreen(input: HealthInput): Screen {
+export function healthScreen(
+  input: HealthInput & {
+    communities?: { total: number; active: number; disconnected: number; missingPermissions: number };
+    runtime?: { received: number; claimed: number; duplicates: number; ignored: number; refused: number; handlerFailures: number };
+  },
+): Screen {
   const { view } = input;
   const identity = input.botIdentity.ok
     ? `@${esc(input.botIdentity.username)} (id <code>${input.botIdentity.id}</code>)`
@@ -654,6 +659,19 @@ export function healthScreen(input: HealthInput): Screen {
       `Instance uptime: ${uptime}`,
       "",
       `Groups: <b>${view.counts.groups}</b> · Channels: <b>${view.counts.channels}</b> · Routes: <b>${view.counts.routes}</b>`,
+      ...(input.communities
+        ? [
+            `Communities: <b>${input.communities.total}</b> · active <b>${input.communities.active}</b> · disconnected <b>${input.communities.disconnected}</b> · missing permissions <b>${input.communities.missingPermissions}</b>`,
+          ]
+        : []),
+      ...(input.runtime
+        ? [
+            "",
+            "<b>This instance</b> (resets on cold start)",
+            `Updates: received <b>${input.runtime.received}</b> · claimed <b>${input.runtime.claimed}</b> · duplicates <b>${input.runtime.duplicates}</b>`,
+            `Refused <b>${input.runtime.refused}</b> · handler failures <b>${input.runtime.handlerFailures}</b> · ignored <b>${input.runtime.ignored}</b>`,
+          ]
+        : []),
       "",
       "Uptime is this instance's, not a platform guarantee. Updates are claimed durably",
       "before any work, so a retried delivery is never processed twice.",

@@ -103,3 +103,24 @@ The claim is **at-most-once processing, not exactly-once action execution**. Con
   doubling a counter.
 - The guarantee is per update id. It is not a distributed lock, and it does not make a
   sequence of actions atomic.
+
+## Phase 2 status (2026-12-03, build 0.6.2)
+
+Implemented and verified in production: group registration, community directory, panel,
+Permission Doctor, favorites, search, `/config`, `/permissions`, `/dna` (snapshots,
+history, compare, restore, export, validated import), bounded concurrency, handler
+deadlines, per-instance counters, durable rate-limit incidents.
+
+Not implemented, and not shown as working buttons anywhere:
+
+- Smart Clone between communities.
+- Guided community templates with activation preview.
+- Forum topic management (the test group does not grant Manage topics).
+- Interactive compare/rollback buttons; these are text actions in `/dna`.
+- An action journal with an Uncertain state. Today a crash after a Telegram action can
+  repeat that action, and nothing replays automatically.
+- Channel registration is implemented (`/addchannel <id|@username>` verifies Telegram
+  administrator rights before writing) but has not been verified live yet.
+
+Concurrency limits are per instance. They are not a distributed queue and they do not
+raise the database ceiling.

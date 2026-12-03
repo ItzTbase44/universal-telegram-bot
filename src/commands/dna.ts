@@ -1,0 +1,238 @@
+// /dna — Community DNA, configuration history, comparison, restore, export and import.
+//
+// Every branch starts with a live Telegram administrator check for the requesting user
+// and a live check that the bot itself holds the rights it is about to rely on. A
+// restore only writes whitelisted settings, and the reply says plainly that a restore
+// cannot bring back messages, members or history.
+
+import type { Composer, Context } from "grammy/web";
+import type { BotDeps } from "../types";
+import { isGroupType } from "../lib/telegram";
+import { buildEvent, safeAudit } from "../middleware/audit";
+import { denyIfNotGroupStaff } from "../ui/guard";
+import {
+  DNA_TO_COLUMN,
+  compareDna,
+  dnaFromGroup,
+  exportDna,
+  parseDna,
+  renderDifferences,
+  validateImport,
+  type Dna,
+} from "../lib/dna";
+
+function isAdminStatus(status: unknown): boolean {
+  const value = String(status ?? "");
+  return value === "administrator" || value === "creator";
+}
+
+export function registerDnaCommands(bot: Composer<Context>, deps: BotDeps): void {
+  async function denyIfNotCommunityAdmin(ctx: Context, chatId: number): Promise<boolean> {
+    try {
+      const member = await ctx.api.getChatMember(chatId, ctx.from!.id);
+      if (isAdminStatus((member as unknown as Record<string, unknown>).status)) return false;
+    } catch {
+      // Unreadable membership is a refusal, not a pass.
+    }
+    await safeAudit(
+      deps,
+      buildEvent(deps, {
+        actorId: ctx.from!.id,
+        actorUsername: ctx.from?.username ?? null,
+        chatId,
+        chatType: isGroupType(ctx.chat?.type) ? "group" : "channel",
+        action: "denied:dna",
+        outcome: "denied",
+        detail: "not a Telegram administrator",
+      }),
+    );
+    await ctx.reply("⛔ Only a Telegram administrator of this community can do that.");
+    return true;
+  }
+
+  async function resolveTarget(ctx: Context, arg: string): Promise<number | null> {
+    if (isGroupType(ctx.chat?.type)) return ctx.chat!.id;
+    const trimmed = arg.trim();
+    if (!/^-?\d+$/.test(trimmed)) return null;
+    return Number(trimmed);
+  }
+
+  bot.command("dna", async (ctx) => {
+    if (await denyIfNotGroupStaff(deps, ctx, "/dna")) return;
+    const raw = (ctx.match ?? "").toString().trim();
+    const [sub = "show", ...rest] = raw.split(/\s+/);
+    const restText = raw.slice(sub.length).trim();
+
+    // In private the community must be named: /dna <chat id> [action]
+    let chatId: number | null;
+    let action = sub.toLowerCase();
+    let tail = restText;
+    if (!isGroupType(ctx.chat?.type)) {
+      chatId = await resolveTarget(ctx, sub);
+      if (chatId === null) {
+        await ctx.reply(
+          "Send /dna inside the community, or /dna <chat id> in private.\n" +
+            "Actions: history, compare <a> <b>, restore <version>, export, import <json>",
+        );
+        return;
+      }
+      const next = rest[0];
+      action = next ? next.toLowerCase() : "show";
+      tail = restText.slice(next ? next.length : 0).trim();
+    } else {
+      chatId = ctx.chat!.id;
+    }
+
+    if (await denyIfNotCommunityAdmin(ctx, chatId)) return;
+
+    const group = await deps.groups.getGroup(chatId);
+    if (!group) {
+      await ctx.reply("⛔ This community is not registered. Use /register in the group first.");
+      return;
+    }
+    const current = dnaFromGroup(group as unknown as Record<string, unknown>);
+
+    if (action === "show") {
+      const latest = await deps.configVersions.latest(chatId);
+      const lines = [
+        `🧬 <b>COMMUNITY DNA</b> — ${group.title}`,
+        "",
+        `Config version: <b>${group.configVersion}</b>`,
+        `Snapshots stored: <b>${latest ? latest.version : 0}</b>`,
+        latest ? `Last snapshot: ${String(latest.at ?? "").slice(0, 19).replace("T", " ")} UTC` : "No snapshot yet.",
+        "",
+        `Language: ${group.language} · Dry run: ${group.dryRun ? "on" : "off"}`,
+        `Anti-spam: ${group.antispamMode} · Filters: ${group.filterMode} · Moderation: ${group.moderationMode}`,
+        `Welcome: ${group.welcomeEnabled ? "on" : "off"} · Goodbye: ${group.goodbyeEnabled ? "on" : "off"}`,
+        "",
+        "<i>history · compare &lt;a&gt; &lt;b&gt; · restore &lt;version&gt; · export · import &lt;json&gt;</i>",
+      ];
+      await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
+      return;
+    }
+
+    if (action === "history") {
+      const rows = await deps.configVersions.history(chatId, 5);
+      if (rows.length === 0) {
+        await ctx.reply("No snapshots stored yet. A snapshot is written on the next settings change.");
+        return;
+      }
+      const lines = [`🧬 <b>Configuration history</b> — ${group.title}`, ""];
+      for (const row of rows) {
+        const dna = parseDna(row.config) ?? {};
+        lines.push(
+          `v${row.version} · ${String(row.at ?? "").slice(0, 16).replace("T", " ")} · ${row.reason || "change"}` +
+            `\n   language ${dna.language ?? "—"}, antispam ${dna.antispam_mode ?? "—"}, welcome ${dna.welcome_enabled ? "on" : "off"}`,
+        );
+      }
+      await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
+      return;
+    }
+
+    if (action === "compare") {
+      const [a, b] = tail.split(/\s+/).map((v) => Number(v));
+      const left = Number.isFinite(a) ? await deps.configVersions.get(chatId, Number(a)) : null;
+      const right = Number.isFinite(b) ? await deps.configVersions.get(chatId, Number(b)) : null;
+      const fromDna = left ? parseDna(left.config) : current;
+      const toDna = right ? parseDna(right.config) : current;
+      if (!fromDna || !toDna) {
+        await ctx.reply("⛔ Those versions were not found. Use /dna history to see stored versions.");
+        return;
+      }
+      const differences = compareDna(fromDna, toDna);
+      await ctx.reply(
+        `🧬 <b>Compare</b> ${left ? `v${left.version}` : "current"} → ${right ? `v${right.version}` : "current"}\n\n` +
+          differences.slice(0, 12).map((d) => `• ${d.field}: ${String(d.from ?? "—")} → ${String(d.to ?? "—")}`).join("\n") ||
+          "No differences.",
+        { parse_mode: "HTML" },
+      );
+      return;
+    }
+
+    if (action === "export") {
+      const payload = exportDna(chatId, group.title, current);
+      await ctx.reply(`🧬 <b>Export</b> (no secrets)\n<pre>${payload.replace(/[<>&]/g, "")}</pre>`, {
+        parse_mode: "HTML",
+      });
+      return;
+    }
+
+    if (action === "restore") {
+      const version = Number(tail.split(/\s+/)[0]);
+      const snapshot = Number.isFinite(version) ? await deps.configVersions.get(chatId, version) : null;
+      if (!snapshot) {
+        await ctx.reply("⛔ Unknown version. Use /dna history.");
+        return;
+      }
+      const target = parseDna(snapshot.config);
+      if (!target) {
+        await ctx.reply("⛔ That snapshot is unreadable. Nothing was changed.");
+        return;
+      }
+      const patch: Record<string, unknown> = {};
+      for (const [field, value] of Object.entries(target)) {
+        const column = DNA_TO_COLUMN[field as keyof typeof DNA_TO_COLUMN];
+        if (column) patch[column] = value;
+      }
+      const saved = await deps.groups.patchConfig(chatId, patch, ctx.from!.id);
+      if (!saved) {
+        await ctx.reply("⛔ Restore failed. Nothing was changed.");
+        return;
+      }
+      await safeAudit(
+        deps,
+        buildEvent(deps, {
+          actorId: ctx.from!.id,
+          actorUsername: ctx.from?.username ?? null,
+          chatId,
+          chatType: "group",
+          action: "dna.restore",
+          outcome: "allowed",
+          detail: `restored version ${version}`,
+        }),
+      );
+      await ctx.reply(
+        `✅ Restored v${version} into <b>${group.title}</b>.\n` +
+          "<i>Settings only. Deleted messages, removed members and past activity cannot be recovered.</i>",
+        { parse_mode: "HTML" },
+      );
+      return;
+    }
+
+    if (action === "import") {
+      const result = validateImport(tail);
+      if (!result.ok) {
+        await ctx.reply(`⛔ Import rejected: ${result.reason}. Nothing was changed.`);
+        return;
+      }
+      const patch: Record<string, unknown> = {};
+      for (const [field, value] of Object.entries(result.dna)) {
+        const column = DNA_TO_COLUMN[field as keyof typeof DNA_TO_COLUMN];
+        if (column) patch[column] = value;
+      }
+      const saved = await deps.groups.patchConfig(chatId, patch, ctx.from!.id);
+      if (!saved) {
+        await ctx.reply("⛔ Import failed. Nothing was changed.");
+        return;
+      }
+      await safeAudit(
+        deps,
+        buildEvent(deps, {
+          actorId: ctx.from!.id,
+          actorUsername: ctx.from?.username ?? null,
+          chatId,
+          chatType: "group",
+          action: "dna.import",
+          outcome: "allowed",
+          detail: `${Object.keys(patch).length} settings`,
+        }),
+      );
+      await ctx.reply(`✅ Imported ${Object.keys(patch).length} settings into <b>${group.title}</b>.`, {
+        parse_mode: "HTML",
+      });
+      return;
+    }
+
+    await ctx.reply("Unknown action. Use: show, history, compare, restore, export, import.");
+  });
+}

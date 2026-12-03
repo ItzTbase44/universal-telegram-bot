@@ -38,7 +38,8 @@
     "admins",
     "settings",
     "groupstats",
-    "setlang"
+    "setlang",
+    "dna"
   ],
   "ownerGroup": [
     "register",

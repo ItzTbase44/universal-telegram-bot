@@ -208,6 +208,24 @@ export class ConfigVersionRepository {
     }
   }
 
+  /** Newest first, bounded. Used by the history screen. */
+  async history(chatId: number, limit = 5): Promise<ConfigVersionRow[]> {
+    try {
+      const page = await this.client.filter({ chat_id: chatId }, { limit: Math.max(limit, 5) });
+      return [...(page?.items ?? [])]
+        .sort((a, b) => Number(b.version ?? 0) - Number(a.version ?? 0))
+        .slice(0, limit);
+    } catch {
+      return [];
+    }
+  }
+
+  /** One stored version, or null. */
+  async get(chatId: number, version: number): Promise<ConfigVersionRow | null> {
+    const rows = await this.history(chatId, 50);
+    return rows.find((row) => Number(row.version) === version) ?? null;
+  }
+
   /** Records a new version. Returns the version number, or null when it was not stored. */
   async record(input: {
     chatId: number;

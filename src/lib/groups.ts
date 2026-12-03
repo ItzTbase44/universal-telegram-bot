@@ -292,6 +292,12 @@ export async function verifyBotPermissions(
 }
 
 export class GroupRepository {
+  /**
+   * Called after a configuration change commits. Set by the runtime to record a DNA
+   * snapshot; a failure here never fails the change itself.
+   */
+  onConfigChange: ((group: GroupConfig, actorId: number) => Promise<void>) | null = null;
+
   constructor(private readonly client: GroupStoreClient) {}
 
   /** Reads the entity, bypassing cache. Returns null on any failure (fail closed). */
@@ -445,6 +451,13 @@ export class GroupRepository {
       updated_at: updatedAt,
     } as unknown as Record<string, unknown>);
     cacheSet(chatId, next, Date.now());
+    if (this.onConfigChange) {
+      try {
+        await this.onConfigChange(next, actorId);
+      } catch {
+        // A missing snapshot must not roll back a committed setting.
+      }
+    }
     return next;
   }
 

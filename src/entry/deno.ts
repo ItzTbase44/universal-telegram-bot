@@ -16,6 +16,8 @@ import { ModerationLogRepository, type ModerationLogClient } from "../lib/modera
 import { AppealRepository, type AppealStoreClient } from "../lib/appeals";
 import { WelcomeEventRepository, type WelcomeEventClient } from "../lib/welcome-events";
 import { AdminRoleRepository, type AdminRoleClient } from "../lib/adminroles";
+import { Limiter } from "../lib/concurrency";
+import { dnaFromGroup } from "../lib/dna";
 import {
   CommunityAccessRepository,
   ConfigVersionRepository,
@@ -61,6 +63,14 @@ const counters = {
 };
 let lastOverloadAlertAt = 0;
 const OVERLOAD_ALERT_INTERVAL_MS = 10 * 60_000;
+
+/**
+ * Per-isolate handler cap and deadline. Eight concurrent handlers keep a burst inside
+ * the database budget instead of turning every request into a refusal, and 25 seconds
+ * is below the platform's request ceiling, so a stuck Telegram call becomes a recorded
+ * failure rather than a killed request with a live-looking claim.
+ */
+const handlerLimiter = new Limiter({ max: 8, queueMs: 4_000, timeoutMs: 25_000 });
 
 const deps: BotDeps = {
   config,
@@ -132,6 +142,15 @@ function bindRequestEntities(request: Request): void {
   deps.favorites = new FavoriteRepository(
     entities.TelegramCommunityFavorite as unknown as never,
   );
+  // Every committed configuration change writes one DNA snapshot.
+  deps.groups.onConfigChange = async (group, actorId) => {
+    await deps.configVersions.record({
+      chatId: group.chatId,
+      config: dnaFromGroup(group as unknown as Record<string, unknown>) as Record<string, unknown>,
+      changedBy: actorId,
+      reason: "settings_change",
+    });
+  };
   deps.configVersions = new ConfigVersionRepository(
     entities.TelegramCommunityConfigVersion as unknown as never,
   );
@@ -439,7 +458,17 @@ Deno.serve(async (req) => {
   }
 
   try {
-    await bot.handleUpdate(update as never);
+    const ready = bot;
+    const outcome = await handlerLimiter.run(() => ready.handleUpdate(update as never));
+    if (!outcome.ok) {
+      // No retry either way: a timed-out handler may already have acted, and Telegram
+      // redelivering it would repeat that action.
+      counters.refused += 1;
+      const reason = outcome.reason === "timeout" ? "handler_timeout" : "instance_overloaded";
+      await store.finish(claim.recordId ?? "", "failed", `${reason} after ${outcome.elapsedMs}ms`);
+      log.error("handler not completed", { reason, elapsedMs: outcome.elapsedMs, update_id: updateId });
+      return json({ ok: true, handled: false, reason, update_id: updateId });
+    }
     counters.claimed += 1;
     await store.finish(claim.recordId ?? "", "done");
     return json({ ok: true, claimed: true, update_id: updateId, attempts: claim.attempts, bulk_used: claim.bulkUsed });

@@ -21,6 +21,7 @@ const DESCRIPTIONS: Record<string, string> = {
   communities: "Browse the communities you administer",
   config: "Community configuration",
   permissions: "Permission Doctor for this community",
+  dna: "Community DNA: history, compare, restore, export, import",
   health: "System health check",
   id: "Show your Telegram user and chat ID",
   ping: "Check responsiveness and build info",

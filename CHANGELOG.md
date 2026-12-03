@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.2 — 2026-12-03 (Phase 2: DNA, bounded execution, timeouts)
+
+- Added `/dna`: Community DNA snapshots, history, comparison, restore, export and
+  validated import. Every configuration change now writes one whitelisted snapshot, so
+  history is real rather than reconstructed. Restore writes settings only and says so.
+- Bounded execution: eight concurrent handlers per instance with a four second queue
+  window, and a twenty-five second handler deadline. A refused or timed-out handler is
+  recorded as failed and never retried, because a timed-out handler may already have acted.
+- 623 tests across 16 suites; new suites for the limiter and for DNA.
+
 ## 0.6.1 — 2026-12-03 (Phase 2 live verification and hardening)
 
 Live verification against a real supergroup exposed one real bug and fixed it: Telegram
@@ -60,7 +70,7 @@ itself and every concurrent miss in a chat spent another on the group configurat
 - Every unbuilt module is labelled with its phase instead of faking a control.
 - 119 new tests; 488 total across 11 suites.
 
-Production is build **0.6.1**. Everything below marked "source" is committed but not
+Production is build **0.6.2**. Everything below marked "source" is committed but not
 deployed, and the live bot does not expose it.
 
 ## Unreleased — build 1.0.0 (source only)

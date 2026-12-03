@@ -16,6 +16,11 @@ import { ModerationLogRepository, type ModerationLogClient } from "../lib/modera
 import { AppealRepository, type AppealStoreClient } from "../lib/appeals";
 import { WelcomeEventRepository, type WelcomeEventClient } from "../lib/welcome-events";
 import { AdminRoleRepository, type AdminRoleClient } from "../lib/adminroles";
+import {
+  CommunityAccessRepository,
+  ConfigVersionRepository,
+  FavoriteRepository,
+} from "../lib/community-access";
 import type { CountClient, StatsClients } from "../lib/groupstats";
 import { ChannelRepository, type ChannelStoreClient } from "../lib/channels";
 import { ChannelPostRepository, type PostStoreClient } from "../lib/channel-posts";
@@ -58,6 +63,9 @@ const deps: BotDeps = {
   appeals: null as unknown as AppealRepository,
   welcomeEvents: null as unknown as WelcomeEventRepository,
   adminRoles: null as unknown as AdminRoleRepository,
+  communityAccess: null as unknown as CommunityAccessRepository,
+  favorites: null as unknown as FavoriteRepository,
+  configVersions: null as unknown as ConfigVersionRepository,
   statsClients: null as unknown as StatsClients,
   channels: null as unknown as ChannelRepository,
   channelPosts: null as unknown as ChannelPostRepository,
@@ -101,6 +109,15 @@ function bindRequestEntities(request: Request): void {
   );
   deps.adminRoles = new AdminRoleRepository(
     entities.TelegramAdminRole as unknown as AdminRoleClient,
+  );
+  deps.communityAccess = new CommunityAccessRepository(
+    entities.TelegramAdminRole as unknown as never,
+  );
+  deps.favorites = new FavoriteRepository(
+    entities.TelegramCommunityFavorite as unknown as never,
+  );
+  deps.configVersions = new ConfigVersionRepository(
+    entities.TelegramCommunityConfigVersion as unknown as never,
   );
   deps.statsClients = {
     moderationEvents: entities.TelegramModerationEvent as unknown as CountClient,
@@ -206,6 +223,44 @@ function bindRequestEntities(request: Request): void {
   };
 }
 
+/**
+ * Per-isolate request counters. They are a live signal, not a durable statistic: a cold
+ * start resets them, and they are never presented as history.
+ */
+const counters = {
+  received: 0,
+  claimed: 0,
+  duplicates: 0,
+  ignored: 0,
+  refused: 0,
+  handlerFailures: 0,
+};
+let lastOverloadAlertAt = 0;
+const OVERLOAD_ALERT_INTERVAL_MS = 10 * 60_000;
+
+/** Tells the owner once per ten minutes that the bot is refusing updates. */
+async function alertOverload(reason: string): Promise<void> {
+  const now = Date.now();
+  if (now - lastOverloadAlertAt < OVERLOAD_ALERT_INTERVAL_MS) return;
+  lastOverloadAlertAt = now;
+  const text =
+    "⚠️ IT'z GCM overload\n" +
+    "The bot is refusing updates because the database is rate limited.\n" +
+    "Nothing was half-processed; Telegram will retry these updates.\n" +
+    `Reason: ${reason.slice(0, 120)}`;
+  for (const ownerId of config.ownerIds) {
+    try {
+      await fetch(`https://api.telegram.org/bot${config.botToken}/sendMessage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: ownerId, text }),
+      });
+    } catch {
+      // An alert that cannot be delivered must not change the response.
+    }
+  }
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -271,6 +326,7 @@ Deno.serve(async (req) => {
       runtime: config.runtime,
       owners_configured: config.ownerIds.length,
       dedupe: "durable_entity_claim",
+      counters: { ...counters },
       missing,
     });
   }
@@ -297,6 +353,7 @@ Deno.serve(async (req) => {
     return json({ ok: false, error: "invalid_json" }, 400);
   }
 
+  counters.received += 1;
   const updateId = typeof update.update_id === "number" ? update.update_id : null;
   if (updateId === null) {
     return json({ ok: false, error: "missing_update_id" }, 400);
@@ -310,6 +367,7 @@ Deno.serve(async (req) => {
   // entity calls. Group chats keep the full claim, because a forward route may
   // legitimately relay a bot's post.
   if (meta.botAuthor && meta.chatType === "private") {
+    counters.ignored += 1;
     return json({ ok: true, ignored: true, reason: "bot_author", update_id: updateId });
   }
 
@@ -329,12 +387,15 @@ Deno.serve(async (req) => {
   });
 
   if (claim.outcome === "unavailable") {
+    counters.refused += 1;
+    void alertOverload(String(claim.reason ?? "claim_store_unavailable"));
     // Fail closed: processing without a durable claim would risk a duplicate send.
     log.error("claim store unavailable, refusing update", { update_id: updateId, reason: claim.reason });
     return json({ ok: false, error: "claim_store_unavailable", reason: claim.reason }, 503);
   }
 
   if (claim.outcome === "duplicate") {
+    counters.duplicates += 1;
     return json({ ok: true, duplicate: true, update_id: updateId, reason: claim.reason, bulk_used: claim.bulkUsed });
   }
 
@@ -362,10 +423,12 @@ Deno.serve(async (req) => {
 
   try {
     await bot.handleUpdate(update as never);
+    counters.claimed += 1;
     await store.finish(claim.recordId ?? "", "done");
     return json({ ok: true, claimed: true, update_id: updateId, attempts: claim.attempts, bulk_used: claim.bulkUsed });
   } catch (error) {
     // Acknowledged on purpose: a 5xx would make Telegram redeliver a broken update.
+    counters.handlerFailures += 1;
     await store.finish(claim.recordId ?? "", "failed", String(error));
     log.error("handleUpdate threw, acknowledging", { error: String(error), update_id: updateId });
     return json({ ok: true, handled: false, update_id: updateId });

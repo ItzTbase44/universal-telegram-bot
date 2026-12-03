@@ -11,6 +11,11 @@ import type { ModerationLogRepository } from "./lib/moderation-log";
 import type { AppealRepository } from "./lib/appeals";
 import type { WelcomeEventRepository } from "./lib/welcome-events";
 import type { AdminRoleRepository } from "./lib/adminroles";
+import type {
+  CommunityAccessRepository,
+  FavoriteRepository,
+  ConfigVersionRepository,
+} from "./lib/community-access";
 import type { StatsClients } from "./lib/groupstats";
 import type { ChannelRepository } from "./lib/channels";
 import type { ChannelPostRepository } from "./lib/channel-posts";
@@ -125,6 +130,10 @@ export interface BotDeps {
   welcomeEvents: WelcomeEventRepository;
   /** Bot-side administrative roles, never a substitute for Telegram verification. */
   adminRoles: AdminRoleRepository;
+  /** Verified community administrators, favorites and configuration snapshots. */
+  communityAccess: CommunityAccessRepository;
+  favorites: FavoriteRepository;
+  configVersions: ConfigVersionRepository;
   /** Bounded counters used by /groupstats. */
   statsClients: StatsClients;
   /** Channel configuration, isolated from group configuration. */

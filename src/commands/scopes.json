@@ -5,7 +5,10 @@
     "help",
     "id",
     "ping",
-    "cancel"
+    "cancel",
+    "communities",
+    "config",
+    "permissions"
   ],
   "group": [
     "rules",

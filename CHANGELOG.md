@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.0 — 2026-12-03 (NEXUS Phase 2: community engine)
+
+- Added NEXUS COMMUNITY: `/communities` directory with kind filters, five-per-page
+  pagination, favorites, search by name and a "requiring attention" view.
+- Added the community panel and Permission Doctor, both gated by a live Telegram
+  `getChatMember` check of the pressing user. A stored access record never opens a
+  screen on its own, and an owner is not exempt from Telegram's own rules.
+- Added `TelegramCommunityFavorite` and `TelegramCommunityConfigVersion` entities.
+  Access records reuse `TelegramAdminRole`; audit events reuse `TelegramSystemEvent`.
+- Added `/config` (context aware) and `/permissions`. `/groups`, `/channels`, `/rules`
+  and `/welcome` keep their existing owner and group-admin behaviour unchanged.
+- Added per-isolate request counters on the health endpoint and a rate-limit overload
+  alert to every configured owner, throttled to one per ten minutes.
+- English, Bengali and Arabic labels for the new screens.
+- 64 new tests; 582 total across 14 suites.
+
 ## 0.5.1 — 2026-12-03 (Phase 2 priority 0: throughput)
 
 Measured first, then changed. A burst of group updates on 0.5.0 refused 2 of 30 and hit
@@ -27,7 +43,7 @@ itself and every concurrent miss in a chat spent another on the group configurat
 - Every unbuilt module is labelled with its phase instead of faking a control.
 - 119 new tests; 488 total across 11 suites.
 
-Production is build **0.5.1**. Everything below marked "source" is committed but not
+Production is build **0.6.0**. Everything below marked "source" is committed but not
 deployed, and the live bot does not expose it.
 
 ## Unreleased — build 1.0.0 (source only)

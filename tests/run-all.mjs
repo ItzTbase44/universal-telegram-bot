@@ -32,6 +32,8 @@ const MODULES = [
   ["catalog", "src/commands/catalog.ts"],
   ["updates", "src/lib/updates.ts"],
   ["groups", "src/lib/groups.ts"],
+  ["doctor", "src/lib/community-doctor.ts"],
+  ["communities", "src/commands/communities.ts"],
 ];
 
 const SUITES = [
@@ -47,6 +49,7 @@ const SUITES = [
   "tests/nexus.test.mjs",
   "tests/updates.test.mjs",
   "tests/cache.test.mjs",
+  "tests/community.test.mjs",
   "tests/inventory.mjs",
 ];
 

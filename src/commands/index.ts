@@ -15,9 +15,11 @@ import { registerChannelCommands } from "./channel";
 import { registerForwardCommands } from "./forward";
 import { registerWarningCommands } from "./warnings";
 import { registerNexusCommands } from "./nexus";
+import { registerCommunityCommands } from "./communities";
 
 export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
   registerNexusCommands(bot, deps);
+  registerCommunityCommands(bot, deps);
   registerStart(bot, deps);
   registerHelp(bot, deps);
   registerId(bot, deps);

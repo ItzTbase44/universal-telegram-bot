@@ -38,6 +38,11 @@ const MODULES = [
   ["dna", "src/lib/dna.ts"],
   ["i18n", "src/lib/i18n.ts"],
   ["discovery", "src/features/discovery.ts"],
+  ["journal", "src/lib/journal.ts"],
+  ["commands", "src/lib/commands.ts"],
+  ["templates", "src/lib/templates.ts"],
+  ["topics", "src/lib/topics.ts"],
+  ["command-sync", "src/lib/command-sync.ts"],
 ];
 
 const SUITES = [
@@ -57,6 +62,7 @@ const SUITES = [
   "tests/concurrency.test.mjs",
   "tests/dna.test.mjs",
   "tests/discovery.test.mjs",
+  "tests/journal.test.mjs",
   "tests/inventory.mjs",
 ];
 

@@ -107,7 +107,15 @@ export function registerDnaCommands(bot: Composer<Context>, deps: BotDeps): void
         "",
         "<i>history · compare &lt;a&gt; &lt;b&gt; · restore &lt;version&gt; · export · import &lt;json&gt; · clone &lt;source id&gt;</i>",
       ];
-      await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
+      await ctx.reply(lines.join("\n"), {
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "🕓 History", callback_data: `d:h:${chatId}` }],
+            [{ text: "📤 Export", callback_data: `d:e:${chatId}` }],
+          ],
+        },
+      });
       return;
     }
 
@@ -131,8 +139,8 @@ export function registerDnaCommands(bot: Composer<Context>, deps: BotDeps): void
 
     if (action === "compare") {
       const [a, b] = tail.split(/\s+/).map((v) => Number(v));
-      const left = Number.isFinite(a) ? await deps.configVersions.get(chatId, Number(a)) : null;
-      const right = Number.isFinite(b) ? await deps.configVersions.get(chatId, Number(b)) : null;
+      const left = Number.isFinite(a) ? (await deps.configVersions.history(chatId, 50)).find((r) => Number(r.version) === Number(a)) ?? null : null;
+      const right = Number.isFinite(b) ? (await deps.configVersions.history(chatId, 50)).find((r) => Number(r.version) === Number(b)) ?? null : null;
       const fromDna = left ? parseDna(left.config) : current;
       const toDna = right ? parseDna(right.config) : current;
       if (!fromDna || !toDna) {
@@ -159,7 +167,7 @@ export function registerDnaCommands(bot: Composer<Context>, deps: BotDeps): void
 
     if (action === "restore") {
       const version = Number(tail.split(/\s+/)[0]);
-      const snapshot = Number.isFinite(version) ? await deps.configVersions.get(chatId, version) : null;
+      const snapshot = Number.isFinite(version) ? (await deps.configVersions.history(chatId, 50)).find((r) => Number(r.version) === version) ?? null : null;
       if (!snapshot) {
         await ctx.reply("⛔ Unknown version. Use /dna history.");
         return;

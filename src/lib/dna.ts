@@ -46,6 +46,11 @@ export function pickDna(source: Record<string, unknown>): Dna {
 }
 
 export function parseDna(raw: unknown): Dna | null {
+  // A snapshot may arrive as JSON text or as an already-parsed object, depending on how the
+  // entity client returns it. Both are the same data.
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    return pickDna(raw as Record<string, unknown>);
+  }
   if (typeof raw !== "string" || raw.length === 0) return null;
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;

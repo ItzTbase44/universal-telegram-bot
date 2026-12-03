@@ -39,7 +39,9 @@
     "settings",
     "groupstats",
     "setlang",
-    "dna"
+    "dna",
+    "templates",
+    "topics"
   ],
   "ownerGroup": [
     "register",
@@ -63,6 +65,9 @@
     "delroute",
     "routeinfo",
     "admin",
-    "health"
+    "health",
+    "actions",
+    "sync",
+    "reliability"
   ]
 }

@@ -31,6 +31,10 @@ import type { ChannelPostRepository } from "./lib/channel-posts";
 import type { ForwardRouteRepository } from "./lib/forward-routes";
 import type { ForwardEventRepository } from "./lib/forward-events";
 import type { UserRepository } from "./lib/users";
+import type { ActionJournal } from "./lib/journal";
+import type { TopicRepository } from "./lib/topics";
+import type { CommandSyncRepository } from "./lib/command-sync";
+import type { TemplateStore } from "./lib/template-store";
 
 export type FeaturePhase = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
@@ -139,6 +143,14 @@ export interface BotDeps {
   welcomeEvents: WelcomeEventRepository;
   /** Bot-side administrative roles, never a substitute for Telegram verification. */
   adminRoles: AdminRoleRepository;
+  /** Durable action journal. Intent is written before every irreversible side effect. */
+  journal: ActionJournal;
+  /** Forum topics the bot created or saw. Telegram cannot list existing topics. */
+  topics: TopicRepository;
+  /** Last command-menu push, so the menu is not re-sent on every update. */
+  commandSync: CommandSyncRepository;
+  /** Which template was applied where. Templates themselves live in code. */
+  templateStore: TemplateStore;
   /** Verified community administrators, favorites and configuration snapshots. */
   communityAccess: CommunityAccessRepository;
   favorites: FavoriteRepository;

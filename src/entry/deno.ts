@@ -19,6 +19,15 @@ import { AdminRoleRepository, type AdminRoleClient } from "../lib/adminroles";
 import { Limiter } from "../lib/concurrency";
 import { dnaFromGroup } from "../lib/dna";
 import {
+  createJournal,
+  EMPTY_COUNTS,
+  type JournalRow,
+  type JournalStore,
+} from "../lib/journal";
+import type { TopicRow } from "../lib/topics";
+import { applyCommandSync, planHash } from "../lib/commands";
+import { shouldSync } from "../lib/command-sync";
+import {
   CommunityAccessRepository,
   ConfigVersionRepository,
   FavoriteRepository,
@@ -38,6 +47,8 @@ const config = loadConfig();
 const missing = missingConfig(config);
 
 let bot: ReturnType<typeof createBot> | null = null;
+/** The command menu is pushed once per instance at most, never per update. */
+let menuSynced = false;
 
 // Audit trail lives in the TelegramUpdate entity written by the claim store.
 // Console lines remain a secondary signal and never contain secrets.
@@ -78,6 +89,10 @@ const deps: BotDeps = {
   log,
   build: BUILD_INFO,
   groups: null as unknown as GroupRepository,
+  journal: null as unknown as BotDeps["journal"],
+  topics: null as unknown as BotDeps["topics"],
+  commandSync: null as unknown as BotDeps["commandSync"],
+  templateStore: null as unknown as BotDeps["templateStore"],
   auditLog: null as unknown as AuditRepository,
   warnings: null as unknown as WarningRepository,
   spamEvents: { record: async () => {} },
@@ -154,6 +169,293 @@ function bindRequestEntities(request: Request): void {
   deps.configVersions = new ConfigVersionRepository(
     entities.TelegramCommunityConfigVersion as unknown as never,
   );
+
+  // ---- Action journal -------------------------------------------------------
+  const journalClient = entities.TelegramActionExecution as unknown as {
+    create: (row: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    update: (id: string, patch: Record<string, unknown>) => Promise<unknown>;
+    filter: (q: Record<string, unknown>, o?: Record<string, unknown>) => Promise<{ items?: Record<string, unknown>[] }>;
+    list: (o?: Record<string, unknown>) => Promise<{ items?: Record<string, unknown>[] }>;
+  };
+  const toJournalRow = (row: Record<string, unknown>): JournalRow => ({
+    id: String(row.id ?? ""),
+    actionRef: String(row.action_ref ?? ""),
+    updateId: row.update_id === undefined || row.update_id === null ? null : Number(row.update_id),
+    actorId: row.actor_id === undefined || row.actor_id === null ? null : Number(row.actor_id),
+    chatId: row.chat_id === undefined || row.chat_id === null ? null : Number(row.chat_id),
+    engine: String(row.engine ?? ""),
+    actionType: String(row.action_type ?? ""),
+    argsJson: String(row.args_json ?? ""),
+    risk: (String(row.risk ?? "material") as JournalRow["risk"]),
+    authStatus: String(row.auth_status ?? ""),
+    idempotencyKey: String(row.idempotency_key ?? ""),
+    state: (String(row.state ?? "PENDING") as JournalRow["state"]),
+    recoveryStatus: String(row.recovery_status ?? ""),
+    error: String(row.error ?? ""),
+    resultJson: String(row.result_json ?? ""),
+    createdAt: String(row.created_at ?? ""),
+    executingAt: String(row.executing_at ?? ""),
+    completedAt: String(row.completed_at ?? ""),
+  });
+  const journalStore: JournalStore = {
+    create: async (row) => {
+      try {
+        const saved = await journalClient.create({
+          action_ref: row.actionRef,
+          update_id: row.updateId,
+          actor_id: row.actorId,
+          chat_id: row.chatId,
+          engine: row.engine,
+          action_type: row.actionType,
+          args_json: row.argsJson,
+          risk: row.risk,
+          auth_status: row.authStatus,
+          idempotency_key: row.idempotencyKey,
+          state: row.state,
+          recovery_status: "",
+          error: "",
+          result_json: "",
+          created_at: row.createdAt,
+          executing_at: "",
+          completed_at: "",
+          expires_at: new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString(),
+        });
+        return { id: String(saved.id ?? ""), actionRef: row.actionRef };
+      } catch (error) {
+        deps.log.warn("journal create failed", { action: row.actionType, error: String(error).slice(0, 120) });
+        return null;
+      }
+    },
+    update: async (id, patch) => {
+      try {
+        const body: Record<string, unknown> = {};
+        if (patch.state !== undefined) body.state = patch.state;
+        if (patch.error !== undefined) body.error = patch.error;
+        if (patch.resultJson !== undefined) body.result_json = patch.resultJson;
+        if (patch.executingAt !== undefined) body.executing_at = patch.executingAt;
+        if (patch.completedAt !== undefined) body.completed_at = patch.completedAt;
+        if (patch.recoveryStatus !== undefined) body.recovery_status = patch.recoveryStatus;
+        await journalClient.update(id, body);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    byRef: async (actionRef) => {
+      try {
+        const page = await journalClient.filter({ action_ref: actionRef }, { limit: 1 });
+        const row = (page.items ?? [])[0];
+        return row ? toJournalRow(row) : null;
+      } catch {
+        return null;
+      }
+    },
+    byIdempotency: async (key) => {
+      try {
+        const page = await journalClient.filter({ idempotency_key: key }, { limit: 5 });
+        const rows = (page.items ?? []).map(toJournalRow);
+        const order: Record<string, number> = { UNCERTAIN: 0, EXECUTING: 0, COMPLETED: 1, PENDING: 2, AUTHORIZED: 2, FAILED: 3, CANCELLED: 4 };
+        rows.sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9));
+        return rows[0] ?? null;
+      } catch {
+        return null;
+      }
+    },
+    recent: async (limit) => {
+      try {
+        const page = await journalClient.list({ limit, sort: "-created_date" });
+        return (page.items ?? []).map(toJournalRow);
+      } catch {
+        return [];
+      }
+    },
+    byState: async (state, limit) => {
+      try {
+        const page = await journalClient.filter({ state }, { limit, sort: "-created_date" });
+        return (page.items ?? []).map(toJournalRow);
+      } catch {
+        return [];
+      }
+    },
+    counts: async () => {
+      const states: JournalRow["state"][] = ["PENDING", "AUTHORIZED", "EXECUTING", "COMPLETED", "FAILED", "UNCERTAIN", "CANCELLED"];
+      const counts = { ...EMPTY_COUNTS };
+      const pages = await Promise.all(
+        states.map(async (state) => {
+          try {
+            const page = await journalClient.filter({ state }, { limit: 500 });
+            return { state, n: (page.items ?? []).length };
+          } catch {
+            return { state, n: 0 };
+          }
+        }),
+      );
+      for (const entry of pages) counts[entry.state] = entry.n;
+      return counts;
+    },
+  };
+  deps.journal = createJournal(journalStore);
+
+  // ---- Forum topics ---------------------------------------------------------
+  const topicClient = entities.TelegramForumTopic as unknown as {
+    create: (row: Record<string, unknown>) => Promise<unknown>;
+    update: (id: string, patch: Record<string, unknown>) => Promise<unknown>;
+    filter: (q: Record<string, unknown>, o?: Record<string, unknown>) => Promise<{ items?: Record<string, unknown>[] }>;
+  };
+  const toTopicRow = (row: Record<string, unknown>): TopicRow => ({
+    chatId: Number(row.chat_id ?? 0),
+    threadId: Number(row.thread_id ?? 0),
+    name: String(row.name ?? ""),
+    status: String(row.status ?? "open") as TopicRow["status"],
+    createdBy: Number(row.created_by ?? 0),
+    at: String(row.at ?? ""),
+  });
+  deps.topics = {
+    record: async (row) => {
+      try {
+        const existing = await topicClient.filter({ chat_id: row.chatId, thread_id: row.threadId }, { limit: 1 });
+        const found = (existing.items ?? [])[0];
+        const body = {
+          chat_id: row.chatId,
+          thread_id: row.threadId,
+          name: row.name,
+          status: row.status,
+          created_by: row.createdBy,
+          at: row.at,
+          updated_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+        };
+        if (found?.id) await topicClient.update(String(found.id), body);
+        else await topicClient.create(body);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    setStatus: async (chatId, threadId, status) => {
+      try {
+        const existing = await topicClient.filter({ chat_id: chatId, thread_id: threadId }, { limit: 1 });
+        const found = (existing.items ?? [])[0];
+        if (!found?.id) return false;
+        await topicClient.update(String(found.id), { status, updated_at: new Date().toISOString() });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    list: async (chatId, limit = 10) => {
+      try {
+        const page = await topicClient.filter({ chat_id: chatId }, { limit, sort: "-updated_at" });
+        return (page.items ?? []).map(toTopicRow);
+      } catch {
+        return [];
+      }
+    },
+    find: async (chatId, threadId) => {
+      try {
+        const page = await topicClient.filter({ chat_id: chatId, thread_id: threadId }, { limit: 1 });
+        const row = (page.items ?? [])[0];
+        return row ? toTopicRow(row) : null;
+      } catch {
+        return null;
+      }
+    },
+  };
+
+  // ---- Command sync stamp ---------------------------------------------------
+  const syncClient = entities.TelegramCommandSyncState as unknown as {
+    create: (row: Record<string, unknown>) => Promise<unknown>;
+    list: (o?: Record<string, unknown>) => Promise<{ items?: Record<string, unknown>[] }>;
+  };
+  deps.commandSync = {
+    last: async () => {
+      try {
+        const page = await syncClient.list({ limit: 1, sort: "-synced_at" });
+        const row = (page.items ?? [])[0];
+        if (!row) return null;
+        return {
+          scope: String(row.scope ?? ""),
+          language: String(row.language ?? ""),
+          commandCount: Number(row.command_count ?? 0),
+          hash: String(row.hash ?? ""),
+          syncedAt: String(row.synced_at ?? ""),
+          ok: row.ok === true,
+          detail: String(row.detail ?? ""),
+        };
+      } catch {
+        return null;
+      }
+    },
+    record: async (stamp) => {
+      try {
+        await syncClient.create({
+          scope: stamp.scope,
+          language: stamp.language,
+          command_count: stamp.commandCount,
+          hash: stamp.hash,
+          synced_at: stamp.syncedAt,
+          ok: stamp.ok,
+          detail: stamp.detail,
+          expires_at: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString(),
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+
+  // ---- Template activations -------------------------------------------------
+  const templateClient = entities.TelegramCommunityTemplate as unknown as {
+    create: (row: Record<string, unknown>) => Promise<unknown>;
+    filter: (q: Record<string, unknown>, o?: Record<string, unknown>) => Promise<{ items?: Record<string, unknown>[] }>;
+  };
+  deps.templateStore = {
+    record: async (row) => {
+      try {
+        await templateClient.create({
+          key: row.key,
+          name_en: row.key,
+          applies_to: row.chatType === "channel" ? "channel" : "group",
+          config_json: JSON.stringify({ chat_id: row.chatId, version: row.version, settings: row.settings, actor: row.actorId }),
+          version: row.version,
+          enabled: true,
+          at: row.at,
+          expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    recent: async (chatId, limit = 5) => {
+      try {
+        const page = await templateClient.filter({ applies_to: "group" }, { limit: 25, sort: "-at" });
+        return (page.items ?? [])
+          .map((row) => {
+            let parsed: { chat_id?: number; version?: number; settings?: number; actor?: number } = {};
+            try {
+              parsed = JSON.parse(String(row.config_json ?? "{}"));
+            } catch {
+              parsed = {};
+            }
+            return {
+              key: String(row.key ?? ""),
+              chatId: Number(parsed.chat_id ?? 0),
+              chatType: String(row.applies_to ?? "group"),
+              actorId: Number(parsed.actor ?? 0),
+              version: Number(parsed.version ?? 0),
+              settings: Number(parsed.settings ?? 0),
+              at: String(row.at ?? ""),
+            };
+          })
+          .filter((row) => row.chatId === chatId)
+          .slice(0, limit);
+      } catch {
+        return [];
+      }
+    },
+  };
   deps.statsClients = {
     moderationEvents: entities.TelegramModerationEvent as unknown as CountClient,
     warnings: entities.TelegramWarning as unknown as CountClient,
@@ -444,6 +746,33 @@ Deno.serve(async (req) => {
       return json({ ok: false, error: "bot_token_not_configured" }, 503);
     }
     bot = createBot(deps);
+
+    // Deployment-time menu synchronization. It is guarded by a stored stamp so a warm
+    // instance does not re-push, and it never blocks the update that triggered it.
+    if (!menuSynced) {
+      menuSynced = true;
+      const activeBot = bot;
+      void (async () => {
+        try {
+          const hash = planHash(deps.config.ownerIds);
+          const stamp = await deps.commandSync.last();
+          if (!shouldSync(stamp, hash)) return;
+          const results = await applyCommandSync(activeBot.api as never, deps.config.ownerIds);
+          const failed = results.filter((row) => !row.ok);
+          await deps.commandSync.record({
+            scope: "all",
+            language: "all",
+            commandCount: results.reduce((total, row) => total + row.count, 0),
+            hash,
+            syncedAt: new Date().toISOString(),
+            ok: failed.length === 0,
+            detail: failed.length === 0 ? `${results.length} targets` : `${failed.length} failed`,
+          });
+        } catch (error) {
+          log.warn("command menu sync failed", { error: String(error).slice(0, 120) });
+        }
+      })();
+    }
   }
 
   if (!bot.isInited()) {

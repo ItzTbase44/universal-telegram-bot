@@ -93,7 +93,7 @@ itself and every concurrent miss in a chat spent another on the group configurat
 - Every unbuilt module is labelled with its phase instead of faking a control.
 - 119 new tests; 488 total across 11 suites.
 
-Production is build **0.6.4**. Everything below marked "source" is committed but not
+Production is build **0.6.6**. Everything below marked "source" is committed but not
 deployed, and the live bot does not expose it.
 
 ## Unreleased — build 1.0.0 (source only)

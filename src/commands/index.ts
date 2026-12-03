@@ -17,13 +17,25 @@ import { registerWarningCommands } from "./warnings";
 import { registerNexusCommands } from "./nexus";
 import { registerCommunityCommands } from "./communities";
 import { registerDnaCommands } from "./dna";
+import { registerDnaCallbacks } from "./dna-ui";
 import { registerCommunityDiscovery } from "../features/discovery";
+import { registerActionCommands } from "./actions";
+import { registerTemplateCommands } from "./templates";
+import { registerTopicCommands } from "./topics";
+import { registerSyncCommand } from "./sync";
+import { registerReliabilityCommand } from "./reliability";
 
 export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
   registerNexusCommands(bot, deps);
   registerCommunityCommands(bot, deps);
   registerDnaCommands(bot, deps);
+  registerDnaCallbacks(bot, deps);
   registerCommunityDiscovery(bot, deps);
+  registerActionCommands(bot, deps);
+  registerTemplateCommands(bot, deps);
+  registerTopicCommands(bot, deps);
+  registerSyncCommand(bot, deps);
+  registerReliabilityCommand(bot, deps);
   registerStart(bot, deps);
   registerHelp(bot, deps);
   registerId(bot, deps);

@@ -138,3 +138,19 @@ refusal is audited.
 Still not implemented: Smart Clone, guided templates with activation preview, forum topic
 management, interactive compare and rollback buttons, and an action journal with an
 Uncertain state. None of them appear as working controls.
+
+## Action journal (2026-12-03, build 0.6.6)
+
+Implemented: durable records with seven states, intent written before the side effect,
+UNCERTAIN classification for timeouts and network failures, refusal to replay a completed,
+executing or uncertain action, and an owner interface that records a decision without
+re-sending anything to Telegram.
+
+Not guaranteed: exactly-once execution. Base44 has no unique constraint and no transaction
+spanning Telegram and the database, so the duplicate check is a read followed by a write.
+Two workers racing on the same intent can both pass that check. The window is small and it
+is documented rather than claimed away.
+
+Journaled today: template application, DNA rollback, topic create/edit/delete. Not yet
+journaled: moderation actions (mute, ban, kick), channel posts, forwarding delivery and
+broadcasts. Those still rely on their own duplicate protection, which is weaker.

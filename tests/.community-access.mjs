@@ -119,7 +119,7 @@ var ConfigVersionRepository = class {
   async latest(chatId) {
     try {
       const page = await this.client.filter({ chat_id: chatId }, { limit: 1 });
-      const rows = page?.items ?? [];
+      const rows = (page?.items ?? []).filter((row) => Number(row.chat_id) === chatId);
       if (rows.length === 0) return null;
       return [...rows].sort((a, b) => Number(b.version ?? 0) - Number(a.version ?? 0))[0] ?? null;
     } catch {
@@ -127,10 +127,32 @@ var ConfigVersionRepository = class {
     }
   }
   /** Newest first, bounded. Used by the history screen. */
+  /**
+   * Snapshots that belong to no community. They are unreadable as rollback targets and are
+   * reported, not repaired by guesswork: nothing here can prove which chat wrote them.
+   */
+  async orphans(limit = 50) {
+    try {
+      const page = await this.client.filter({ chat_id: 0 }, { limit: Math.max(limit, 5) });
+      return (page?.items ?? []).filter((row) => Number(row.chat_id) === 0).slice(0, limit);
+    } catch {
+      return [];
+    }
+  }
+  /** Marks one orphan as quarantined. Idempotent: a second call changes nothing. */
+  async quarantineOrphan(id, reason = "quarantined:orphan_chat_id_0") {
+    try {
+      if (!this.client.update) return false;
+      await this.client.update(id, { reason });
+      return true;
+    } catch {
+      return false;
+    }
+  }
   async history(chatId, limit = 5) {
     try {
       const page = await this.client.filter({ chat_id: chatId }, { limit: Math.max(limit, 5) });
-      return [...page?.items ?? []].sort((a, b) => Number(b.version ?? 0) - Number(a.version ?? 0)).slice(0, limit);
+      return [...(page?.items ?? []).filter((row) => Number(row.chat_id) === chatId)].sort((a, b) => Number(b.version ?? 0) - Number(a.version ?? 0)).slice(0, limit);
     } catch {
       return [];
     }

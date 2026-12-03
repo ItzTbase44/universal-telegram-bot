@@ -58,3 +58,11 @@ an audit record. Audit rows hold fingerprints and lengths, never message text.
 
 No penetration test has been performed. No live attack has been attempted against the
 deployed bot from this source. Exactly-once processing is not claimed.
+
+## Snapshot quarantine (build 0.6.10)
+
+Only an owner can quarantine snapshots, and only from the private chat console. The operation
+marks records, writes an audit event and returns counts. It cannot delete a record, cannot move
+a record between communities, and never reads or prints a configuration body, so it exposes no
+member data, invite link or credential. Quarantined rows are excluded from `history()` and
+`latest()` by chat id, which is what stops them from being offered as rollback targets.

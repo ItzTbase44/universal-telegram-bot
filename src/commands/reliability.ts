@@ -13,11 +13,12 @@ export function registerReliabilityCommand(bot: Composer<Context>, deps: BotDeps
   bot.command("reliability", async (ctx) => {
     if (await denyIfNotOwner(deps, ctx, "/reliability")) return;
 
-    const [counts, stamp, groups, channels] = await Promise.all([
+    const [counts, stamp, groups, channels, orphans] = await Promise.all([
       deps.journal.store.counts(),
       deps.commandSync.last(),
       deps.groups.listGroups(200),
       deps.channels.list(200),
+      deps.configVersions.orphans(50),
     ]);
 
     const activeGroups = groups.filter((row) => row.status === "active").length;
@@ -54,6 +55,10 @@ export function registerReliabilityCommand(bot: Composer<Context>, deps: BotDeps
       `groups ${groups.length} (${activeGroups} active) · channels ${channels.length} (${activeChannels} active)`,
       `missing permissions: ${missingPermissions}`,
       "",
+      "<b>Configuration integrity</b>",
+      `snapshots owned by no community: ${orphans.length}` +
+        (orphans.length > 0 ? " · quarantined, never a rollback target" : ""),
+      "",
       "<b>Command menu</b>",
       stamp
         ? `last sync ${escapeHtml(stamp.syncedAt)} · ${stamp.ok ? "ok" : "failed"} · hash ${escapeHtml(stamp.hash)}`
@@ -68,9 +73,48 @@ export function registerReliabilityCommand(bot: Composer<Context>, deps: BotDeps
       reply_markup: {
         inline_keyboard: [
           [{ text: "🗂 Actions", callback_data: "a:l:recent" }],
+          ...(orphans.length > 0
+            ? [[{ text: "🧹 Quarantine orphan snapshots", callback_data: "rel:q" }]]
+            : []),
           [{ text: "🩺 Health", callback_data: "nx:health" }],
         ],
       },
     }).catch(() => undefined);
+  });
+
+  // Marks snapshots that belong to no community. Idempotent, audited, and it never deletes or
+  // reassigns anything: nothing in the data can prove which chat wrote a chat-id-zero row.
+  bot.callbackQuery("rel:q", async (ctx) => {
+    if (await denyIfNotOwner(deps, ctx, "quarantine snapshots")) return;
+
+    const rows = await deps.configVersions.orphans(50);
+    let quarantined = 0;
+    let already = 0;
+    for (const row of rows) {
+      if (String(row.reason ?? "").startsWith("quarantined:")) {
+        already += 1;
+        continue;
+      }
+      if (await deps.configVersions.quarantineOrphan(String(row.id))) quarantined += 1;
+    }
+
+    await deps.systemEvents({
+      kind: "system",
+      actorId: ctx.from?.id ?? null,
+      chatId: null,
+      action: "snapshot.quarantine",
+      outcome: "allowed",
+      detail: `quarantined ${quarantined}, already ${already}, total ${rows.length}`,
+    }).catch(() => undefined);
+
+    await ctx.answerCallbackQuery({
+      text: `${quarantined} quarantined, ${already} already`,
+    }).catch(() => undefined);
+    await ctx.reply(
+      `🧹 <b>Snapshot quarantine</b>\n` +
+        `newly quarantined ${quarantined} · already quarantined ${already} · affected ${rows.length}\n` +
+        "<i>Records are kept and marked. None was reassigned to a community, because the data cannot prove ownership.</i>",
+      { parse_mode: "HTML" },
+    ).catch(() => undefined);
   });
 }

@@ -193,3 +193,59 @@ protection, which is weaker than the journal.
 
 Exactly-once is still not claimed anywhere. There is no unique constraint, so the duplicate
 check is a read followed by a write and two isolates can both pass it.
+
+## Configuration integrity audit (build 0.6.10)
+
+Every DNA field is now exercised twice in `tests/config-integrity.test.mjs`: once as a full
+record -> config -> record round trip, and once as a single-field patch that asserts the field
+changed, no other DNA field moved, the community id and title survived, and the version
+incremented. Group, channel and user mappings are all covered.
+
+Channel patching was audited separately and was already correct: `ChannelRepository.patchConfig`
+writes the patch and then re-reads the row, so it cannot return a merged object built from the
+wrong key style. The defect was specific to the group mapper. This is recorded because the two
+repositories look similar and the difference is easy to lose.
+
+Known mapping limits that remain:
+- `toGroupConfig` treats a missing `dry_run` as true and a missing `enforcement_enabled` as
+  false, so a partially written record fails closed. `filter_mode` falls back to `dry`, which
+  detects and logs but never acts.
+- An empty record yields `chatId: 0`. Nothing writes such a record any more, and both
+  `history()` and `latest()` now reject rows whose chat id is not the requested community, but
+  the zero value itself is still representable.
+- User settings are mapped by `mapUser`, which is read-mostly; there is no partial user patch
+  path to protect.
+
+## Corrupted snapshot recovery (build 0.6.10)
+
+Six snapshot rows written before build 0.6.8 carry chat id 0. Their `changed_by`, timestamps
+and configuration bodies are intact, but nothing in the stored data proves which community
+wrote them: the chat id was the only ownership field and it is the field that was lost. They
+were therefore quarantined rather than repaired.
+
+Quarantine is idempotent and audited: `/reliability` -> "Quarantine orphan snapshots" marks each
+row `quarantined:orphan_chat_id_0` and writes a `snapshot.quarantine` audit event. Verified live:
+the first press reported "quarantined 6, already 0, total 6", the second "quarantined 0, already
+6, total 6", and all ten snapshot rows were still present afterwards (six quarantined orphans,
+four owned by adda group at versions 9 to 12). No record was deleted, no record was reassigned
+to a community, and no quarantined row can appear as a rollback target.
+
+Recovery by proof is still impossible for these six rows. If the original community can ever be
+established from an independent source, they can be reassigned deliberately; guessing was
+refused.
+
+## Action journal coverage (build 0.6.10)
+
+Journaled and live-verified: template application, DNA rollback (button and text command),
+configuration quarantine, forum topic create/edit/delete (journaled, not live-verified because
+the test group has no Topics enabled), moderation executor (journaled, not live-verified), and
+auto forwarding copies (journaled, not live-verified because no forward route is configured).
+
+Not journaled, and the reason is that the feature does not exist yet: broadcasts, channel
+publishing and post editing, scheduled publishing, join request approval and rejection,
+community lockdown and unlock, invite link creation and revocation, permission changes, Smart
+Clone application. These are unbuilt modules, not unjournaled ones. When they are built they
+must go through `deps.journal` from the first commit.
+
+Exactly-once is still not claimed. There is no unique constraint in the store, so duplicate
+protection is a read followed by a write and two isolates can both pass it.

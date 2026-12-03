@@ -60,6 +60,7 @@ const SUITES = [
   "tests/updates.test.mjs",
   "tests/cache.test.mjs",
   "tests/config-identity.test.mjs",
+  "tests/config-integrity.test.mjs",
   "tests/community.test.mjs",
   "tests/concurrency.test.mjs",
   "tests/dna.test.mjs",

@@ -185,6 +185,7 @@ export interface ConfigVersionRow {
 export interface ConfigVersionClient {
   filter(query: Record<string, unknown>, options?: { limit?: number }): Promise<{ items?: ConfigVersionRow[] }>;
   create(data: Record<string, unknown>): Promise<ConfigVersionRow>;
+  update?(id: string, patch: Record<string, unknown>): Promise<unknown>;
 }
 
 const CONFIG_RETENTION_DAYS = 180;
@@ -200,7 +201,9 @@ export class ConfigVersionRepository {
   async latest(chatId: number): Promise<ConfigVersionRow | null> {
     try {
       const page = await this.client.filter({ chat_id: chatId }, { limit: 1 });
-      const rows = page?.items ?? [];
+      // Rows written before 0.6.9 carry chat id 0 and belong to no community. They must never
+      // be treated as the latest version of anything.
+      const rows = (page?.items ?? []).filter((row) => Number(row.chat_id) === chatId);
       if (rows.length === 0) return null;
       return [...rows].sort((a, b) => Number(b.version ?? 0) - Number(a.version ?? 0))[0] ?? null;
     } catch {
@@ -209,10 +212,34 @@ export class ConfigVersionRepository {
   }
 
   /** Newest first, bounded. Used by the history screen. */
+  /**
+   * Snapshots that belong to no community. They are unreadable as rollback targets and are
+   * reported, not repaired by guesswork: nothing here can prove which chat wrote them.
+   */
+  async orphans(limit = 50): Promise<ConfigVersionRow[]> {
+    try {
+      const page = await this.client.filter({ chat_id: 0 }, { limit: Math.max(limit, 5) });
+      return (page?.items ?? []).filter((row) => Number(row.chat_id) === 0).slice(0, limit);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Marks one orphan as quarantined. Idempotent: a second call changes nothing. */
+  async quarantineOrphan(id: string, reason = "quarantined:orphan_chat_id_0"): Promise<boolean> {
+    try {
+      if (!this.client.update) return false;
+      await this.client.update(id, { reason });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async history(chatId: number, limit = 5): Promise<ConfigVersionRow[]> {
     try {
       const page = await this.client.filter({ chat_id: chatId }, { limit: Math.max(limit, 5) });
-      return [...(page?.items ?? [])]
+      return [...(page?.items ?? []).filter((row) => Number(row.chat_id) === chatId)]
         .sort((a, b) => Number(b.version ?? 0) - Number(a.version ?? 0))
         .slice(0, limit);
     } catch {

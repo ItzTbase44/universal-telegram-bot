@@ -10,6 +10,7 @@
 import type { Composer, Context } from "grammy/web";
 import type { BotDeps } from "../../types";
 import type { ForwardRoute } from "../../lib/forward-routes";
+import { newActionRef } from "../../lib/journal";
 import { classifyFailure, dedupeKey, shouldRetry } from "./plan";
 import { evaluate, mediaTypeOf } from "./filters";
 
@@ -48,6 +49,7 @@ function destinationAllows(chatId: number, now = Date.now()): boolean {
 
 interface MessageLike {
   message_id: number;
+  from?: { id?: number };
   text?: string;
   caption?: string;
   photo?: unknown;
@@ -83,18 +85,44 @@ async function deliver(
   if (caption !== null) options.caption = caption;
 
   for (let attempt = 1; attempt <= 2; attempt += 1) {
-    try {
-      const sent = await ctx.api.copyMessage(route.destChatId, sourceChatId, message.message_id, options);
+    // The copy is a consequential external action, so its intent is journalled before the
+    // call. A timeout lands as UNCERTAIN and is never retried: the copy may have landed.
+    const outcome = await deps.journal.run(
+      {
+        actionRef: newActionRef("f"),
+        updateId: Number(ctx.update.update_id ?? 0),
+        actorId: Number((message.from as { id?: number } | undefined)?.id ?? 0),
+        chatId: route.destChatId,
+        engine: "relay",
+        actionType: "relay.copy",
+        args: {
+          route: route.routeId,
+          source: sourceChatId,
+          message: message.message_id,
+          attempt,
+          media: mediaTypeOf(message),
+        },
+        risk: "material",
+        authStatus: "route_enabled",
+        idempotencyKey: key,
+      },
+      () => ctx.api.copyMessage(route.destChatId, sourceChatId, message.message_id, options),
+    );
+
+    if (outcome.ok) {
       await deps.forwardEvents.record({
         routeId: route.routeId, dedupeKey: key, sourceChatId,
         sourceMessageId: message.message_id, destChatId: route.destChatId,
         status: "sent", attempts: attempt,
-        telegramMessageId: Number((sent as { message_id?: number }).message_id ?? 0), error: "",
+        telegramMessageId: Number((outcome.value as { message_id?: number } | undefined)?.message_id ?? 0),
+        error: "",
       });
       return;
-    } catch (error) {
-      const description = String(error);
-      const kind = classifyFailure(description);
+    }
+
+    {
+      const description = String(outcome.error ?? "unknown");
+      const kind = outcome.state === "UNCERTAIN" ? "uncertain" : classifyFailure(description);
       const retry = shouldRetry(kind, attempt);
       if (!retry.retry) {
         // "uncertain" is never reported as failed and never retried: the copy may have

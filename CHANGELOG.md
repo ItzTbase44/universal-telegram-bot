@@ -1,3 +1,9 @@
+## 0.7.5
+
+- Permanent dual super owner system: two root identities from deployment secrets, equal authority, lifetime premium entitlements, immutable from inside the bot.
+- /owners, /addowner, /removeowner, /premium, /grantpremium, /revokepremium, /roles; delegation and revocation journalled.
+- Platform roles gained SUPER_OWNER and plans gained LIFETIME_PREMIUM (additive); granular engine role matrix still not implemented.
+
 ## 0.7.4 (notes)
 
 - RELAY advanced filters are evaluated in delivery but have no UI toggles yet; see LIMITATIONS.

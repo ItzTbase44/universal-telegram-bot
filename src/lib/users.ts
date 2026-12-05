@@ -5,14 +5,14 @@
 // is reconciled against it on every upsert. A stored role can therefore never be used
 // to escalate, and a removed owner loses the role on their next interaction.
 
-export type PlatformRole = "GLOBAL_OWNER" | "REGISTERED_USER" | "RESTRICTED_USER";
+export type PlatformRole = "SUPER_OWNER" | "GLOBAL_OWNER" | "REGISTERED_USER" | "RESTRICTED_USER";
 export type AiMode = "assistant" | "copilot" | "autopilot" | "shadow";
-export type Plan = "FREE" | "PRO" | "BUSINESS" | "ENTERPRISE";
+export type Plan = "FREE" | "PRO" | "BUSINESS" | "ENTERPRISE" | "LIFETIME_PREMIUM";
 export type Language = "en" | "bn" | "ar";
 export type AccountStatus = "active" | "suspended";
 
 export const AI_MODES: AiMode[] = ["assistant", "copilot", "autopilot", "shadow"];
-export const PLANS: Plan[] = ["FREE", "PRO", "BUSINESS", "ENTERPRISE"];
+export const PLANS: Plan[] = ["FREE", "PRO", "BUSINESS", "ENTERPRISE", "LIFETIME_PREMIUM"];
 export const LANGUAGES: Language[] = ["en", "bn", "ar"];
 export const ROLES: PlatformRole[] = ["GLOBAL_OWNER", "REGISTERED_USER", "RESTRICTED_USER"];
 
@@ -232,6 +232,31 @@ export class UserRepository {
   }
 
   /** Saves a user preference. Returns the merged profile, or null when it could not save. */
+
+  /** Platform role change. Root protection is enforced by the caller, not here. */
+  async setRole(userId: number, role: PlatformRole): Promise<boolean> {
+    const existing = await this.get(userId);
+    if (!existing || !existing.id) return false;
+    try {
+      await this.client.update(existing.id, { role, updated_at: new Date().toISOString() });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Internal entitlement change. No payment is ever taken inside the bot. */
+  async setPlan(userId: number, plan: Plan): Promise<boolean> {
+    const existing = await this.get(userId);
+    if (!existing || !existing.id) return false;
+    try {
+      await this.client.update(existing.id, { plan, updated_at: new Date().toISOString() });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async setPreference(
     userId: number,
     patch: { language?: Language; aiMode?: AiMode },

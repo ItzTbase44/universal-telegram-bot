@@ -1,6 +1,6 @@
 // src/lib/users.ts
 var AI_MODES = ["assistant", "copilot", "autopilot", "shadow"];
-var PLANS = ["FREE", "PRO", "BUSINESS", "ENTERPRISE"];
+var PLANS = ["FREE", "PRO", "BUSINESS", "ENTERPRISE", "LIFETIME_PREMIUM"];
 var LANGUAGES = ["en", "bn", "ar"];
 var ROLES = ["GLOBAL_OWNER", "REGISTERED_USER", "RESTRICTED_USER"];
 var USER_STATE_TTL_MS = 15 * 60 * 1e3;
@@ -155,6 +155,28 @@ var UserRepository = class {
     }
   }
   /** Saves a user preference. Returns the merged profile, or null when it could not save. */
+  /** Platform role change. Root protection is enforced by the caller, not here. */
+  async setRole(userId, role) {
+    const existing = await this.get(userId);
+    if (!existing || !existing.id) return false;
+    try {
+      await this.client.update(existing.id, { role, updated_at: (/* @__PURE__ */ new Date()).toISOString() });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /** Internal entitlement change. No payment is ever taken inside the bot. */
+  async setPlan(userId, plan) {
+    const existing = await this.get(userId);
+    if (!existing || !existing.id) return false;
+    try {
+      await this.client.update(existing.id, { plan, updated_at: (/* @__PURE__ */ new Date()).toISOString() });
+      return true;
+    } catch {
+      return false;
+    }
+  }
   async setPreference(userId, patch) {
     const existing = await this.get(userId);
     if (!existing || !existing.id) return null;

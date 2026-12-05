@@ -70,6 +70,7 @@ const PLAN_LIMIT: Record<Plan, string> = {
   PRO: "5 communities · automation · AI",
   BUSINESS: "25 communities · forwarding · analytics",
   ENTERPRISE: "custom limits",
+  LIFETIME_PREMIUM: "permanent · unlimited internal entitlements",
 };
 
 interface Strings {

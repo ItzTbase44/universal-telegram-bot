@@ -1,6 +1,6 @@
 // src/lib/users.ts
 var AI_MODES = ["assistant", "copilot", "autopilot", "shadow"];
-var PLANS = ["FREE", "PRO", "BUSINESS", "ENTERPRISE"];
+var PLANS = ["FREE", "PRO", "BUSINESS", "ENTERPRISE", "LIFETIME_PREMIUM"];
 var USER_STATE_TTL_MS = 15 * 60 * 1e3;
 var LAST_SEEN_WRITE_MS = 10 * 60 * 1e3;
 
@@ -22,7 +22,8 @@ var PLAN_LIMIT = {
   FREE: "1 community \xB7 basic protection",
   PRO: "5 communities \xB7 automation \xB7 AI",
   BUSINESS: "25 communities \xB7 forwarding \xB7 analytics",
-  ENTERPRISE: "custom limits"
+  ENTERPRISE: "custom limits",
+  LIFETIME_PREMIUM: "permanent \xB7 unlimited internal entitlements"
 };
 var STRINGS = {
   en: {

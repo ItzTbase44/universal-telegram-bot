@@ -45,7 +45,8 @@ var scopes_default = {
     "dna",
     "templates",
     "topics",
-    "relay"
+    "relay",
+    "ai"
   ],
   ownerGroup: [
     "register",
@@ -72,7 +73,14 @@ var scopes_default = {
     "health",
     "actions",
     "sync",
-    "reliability"
+    "reliability",
+    "owners",
+    "addowner",
+    "removeowner",
+    "premium",
+    "grantpremium",
+    "revokepremium",
+    "roles"
   ]
 };
 
@@ -81,6 +89,14 @@ var DESCRIPTIONS = {
   start: "Start the bot and show your Telegram ID",
   guard: "Security center: mode, anti-raid evidence, incidents",
   relay: "Auto forwarding: rules, delivery history, test forward",
+  owners: "Permanent super owners",
+  addowner: "Delegate a global owner",
+  removeowner: "Revoke a delegated owner",
+  premium: "Show your entitlements",
+  grantpremium: "Grant lifetime premium",
+  revokepremium: "Revoke premium",
+  roles: "Role matrix",
+  ai: "AI interpretation and proposals",
   gate: "Join requests, approval policy, invite links",
   help: "Show available commands",
   menu: "Open the NEXUS main menu",

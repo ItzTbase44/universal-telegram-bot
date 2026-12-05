@@ -1,0 +1,26 @@
+# Task Queue
+
+Ordered by priority. Status values: NOT_IMPLEMENTED, IMPLEMENTED, UNIT_TESTED, INTEGRATION_TESTED,
+SYNTHETIC_VERIFIED, LIVE_VERIFIED, PRODUCTION_ENABLED, BLOCKED.
+
+| ID | Engine | Pri | Task | Status | Next action |
+| --- | --- | --- | --- | --- | --- |
+| T-001 | Core | P1 | Permanent dual super owners | LIVE_VERIFIED | fix UNCERTAIN misclassification for business errors |
+| T-002 | Core | P1 | Delegated owner add/remove | LIVE_VERIFIED | journal premium grants |
+| T-003 | Core | P1 | Granular 11-role RBAC + per-engine permissions | NOT_IMPLEMENTED | design permission keys per engine |
+| T-004 | Relay | P2 | Real member-message forwarding test | BLOCKED | owner activates r1, human sends NEXUS_RELAY_TEST_074 |
+| T-005 | Relay | P2 | UI toggles for link/forwarded/limit filters | NOT_IMPLEMENTED | add rule-card buttons |
+| T-006 | Guard | P2 | Smart Shield persistence + history | NOT_IMPLEMENTED | event-sourced transitions |
+| T-007 | Guard | P2 | Captcha sessions and inline verification | IMPLEMENTED (logic) | wire to join events, keep restriction off |
+| T-008 | Guard | P2 | Lockdown preview + journalled setChatPermissions | NOT_IMPLEMENTED | build with permission snapshot |
+| T-009 | Gate | P2 | Successful approval live test | BLOCKED | consenting account join request |
+| T-010 | Gate | P2 | Encrypted invite link store | BLOCKED | managed key decision |
+| T-011 | Community | P2 | Smart Clone live execution | BLOCKED | second registered group |
+| T-012 | Community | P2 | Forum topic writes | BLOCKED | forum-enabled supergroup |
+| T-013 | AI | P3 | Provider integration | BLOCKED | provider credential |
+| T-014 | Flow | P3 | Workflow engine | NOT_IMPLEMENTED | after Guard completion |
+| T-015 | Studio | P3 | Publishing composer | NOT_IMPLEMENTED | — |
+| T-016 | Vault | P3 | File registry | NOT_IMPLEMENTED | — |
+| T-017 | Insight | P3 | Reports | NOT_IMPLEMENTED | — |
+| T-018 | Support | P3 | Tickets | NOT_IMPLEMENTED | — |
+| T-019 | Core | P4 | Durable scheduler | BLOCKED | external backend approval |

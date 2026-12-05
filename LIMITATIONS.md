@@ -403,3 +403,21 @@ Still blocked. Persisting invite URLs requires authenticated encryption with a m
 no dedicated key material exists for this app yet. Rather than store plaintext links, the bot
 keeps showing a link once to its creator and does not retain it, so revocation remains
 unavailable.
+
+## Super owner system (build 0.7.5)
+
+Root ids come from `TELEGRAM_OWNER_IDS` and are immutable from inside the bot: no command can
+remove, suspend, demote or revoke a permanent owner, including from the other owner. Changing the
+roots requires editing deployment secrets and redeploying, which is the secured recovery path.
+Phone numbers are not stored anywhere; the roster shows ids only.
+
+`owner.delegate` on a user who has never started the bot is recorded as UNCERTAIN because the
+journal's classifier defaults unknown errors to UNCERTAIN. It is really a definite refusal. This is
+conservative (it blocks a retry) but the label is wrong and will be corrected.
+
+Premium grants (`/grantpremium`, `/revokepremium`) write the plan but are not yet journalled.
+Delegation and revocation are.
+
+The granular eleven-role matrix (SECURITY_ADMIN, AUTOMATION_ADMIN, CONTENT_ADMIN, SUPPORT_ADMIN,
+COMMUNITY_ADMIN, PREMIUM_USER, STANDARD_USER, SUSPENDED_USER) is not implemented. Only
+SUPER_OWNER, GLOBAL_OWNER, REGISTERED_USER and RESTRICTED_USER exist.

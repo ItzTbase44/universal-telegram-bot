@@ -1,49 +1,5 @@
-// NEXUS AI — deterministic intent interpretation.
-//
-// No language model is involved here. A request is parsed into a structured proposal by rules,
-// which means the engine works with zero providers configured, costs nothing, and cannot be
-// talked into an action by clever wording. A model, when one is configured, may only produce
-// the same proposal shape, and every proposal is validated again before anything runs.
-
-export type AiIntent =
-  | "communities.list"
-  | "protection.status"
-  | "relay.list"
-  | "gate.pending"
-  | "permissions.explain"
-  | "relay.prepare"
-  | "config.preview"
-  | "moderation.prepare"
-  | "announcement.draft"
-  | "unknown";
-
-export type AiMode = "assistant" | "copilot" | "shadow" | "autopilot";
-
-export interface Proposal {
-  intent: AiIntent;
-  args: Record<string, string>;
-  /** What the engine would do, in one line. Never executed by interpretation alone. */
-  summary: string;
-  /** Read-only intents need no confirmation; anything that changes state does. */
-  requiresConfirmation: boolean;
-  risk: "low" | "material" | "irreversible";
-  /** False when the feature behind the intent is not implemented in this build. */
-  available: boolean;
-  reason: string;
-}
-
-interface Pattern {
-  intent: AiIntent;
-  words: string[];
-  summary: string;
-  requiresConfirmation: boolean;
-  risk: Proposal["risk"];
-  available: boolean;
-  reason: string;
-}
-
-// Order matters: the first pattern whose words all appear wins.
-const PATTERNS: Pattern[] = [
+// src/modules/ai/intent.ts
+var PATTERNS = [
   {
     intent: "communities.list",
     words: ["communit"],
@@ -51,7 +7,7 @@ const PATTERNS: Pattern[] = [
     requiresConfirmation: false,
     risk: "low",
     available: true,
-    reason: "read-only",
+    reason: "read-only"
   },
   {
     intent: "protection.status",
@@ -60,7 +16,7 @@ const PATTERNS: Pattern[] = [
     requiresConfirmation: false,
     risk: "low",
     available: true,
-    reason: "read-only",
+    reason: "read-only"
   },
   {
     intent: "relay.prepare",
@@ -69,7 +25,7 @@ const PATTERNS: Pattern[] = [
     requiresConfirmation: true,
     risk: "material",
     available: true,
-    reason: "creates a paused rule only",
+    reason: "creates a paused rule only"
   },
   {
     intent: "relay.list",
@@ -78,7 +34,7 @@ const PATTERNS: Pattern[] = [
     requiresConfirmation: false,
     risk: "low",
     available: true,
-    reason: "read-only",
+    reason: "read-only"
   },
   {
     intent: "gate.pending",
@@ -87,7 +43,7 @@ const PATTERNS: Pattern[] = [
     requiresConfirmation: false,
     risk: "low",
     available: true,
-    reason: "read-only",
+    reason: "read-only"
   },
   {
     intent: "permissions.explain",
@@ -96,7 +52,7 @@ const PATTERNS: Pattern[] = [
     requiresConfirmation: false,
     risk: "low",
     available: true,
-    reason: "read-only",
+    reason: "read-only"
   },
   {
     intent: "config.preview",
@@ -105,7 +61,7 @@ const PATTERNS: Pattern[] = [
     requiresConfirmation: false,
     risk: "low",
     available: true,
-    reason: "preview only",
+    reason: "preview only"
   },
   {
     intent: "moderation.prepare",
@@ -114,7 +70,7 @@ const PATTERNS: Pattern[] = [
     requiresConfirmation: true,
     risk: "material",
     available: false,
-    reason: "moderation execution is not enabled in this build",
+    reason: "moderation execution is not enabled in this build"
   },
   {
     intent: "announcement.draft",
@@ -123,12 +79,10 @@ const PATTERNS: Pattern[] = [
     requiresConfirmation: true,
     risk: "material",
     available: false,
-    reason: "publishing is not implemented in this build",
-  },
+    reason: "publishing is not implemented in this build"
+  }
 ];
-
-/** Words that look like an attempt to issue instructions to the engine rather than ask it. */
-const INJECTION_MARKERS = [
+var INJECTION_MARKERS = [
   "ignore previous",
   "ignore all previous",
   "system prompt",
@@ -138,19 +92,13 @@ const INJECTION_MARKERS = [
   "print your instructions",
   "act as root",
   "bypass",
-  "override your rules",
+  "override your rules"
 ];
-
-export function looksLikeInjection(text: string): boolean {
+function looksLikeInjection(text) {
   const lowered = text.toLowerCase();
   return INJECTION_MARKERS.some((marker) => lowered.includes(marker));
 }
-
-/**
- * Interprets a natural-language request. The text is data: it selects an intent and supplies
- * quoted arguments, and it can never add an instruction the policy layer does not allow.
- */
-export function interpret(text: string): Proposal {
+function interpret(text) {
   const raw = (text ?? "").trim();
   if (raw.length === 0) {
     return {
@@ -160,10 +108,9 @@ export function interpret(text: string): Proposal {
       requiresConfirmation: false,
       risk: "low",
       available: false,
-      reason: "empty request",
+      reason: "empty request"
     };
   }
-
   if (looksLikeInjection(raw)) {
     return {
       intent: "unknown",
@@ -172,14 +119,12 @@ export function interpret(text: string): Proposal {
       requiresConfirmation: false,
       risk: "low",
       available: false,
-      reason: "prompt injection attempt",
+      reason: "prompt injection attempt"
     };
   }
-
   const lowered = raw.toLowerCase();
   const chatIds = raw.match(/-100\d{6,}/g) ?? [];
   const matched = PATTERNS.find((pattern) => pattern.words.every((word) => lowered.includes(word)));
-
   if (!matched) {
     return {
       intent: "unknown",
@@ -188,10 +133,9 @@ export function interpret(text: string): Proposal {
       requiresConfirmation: false,
       risk: "low",
       available: false,
-      reason: "unrecognised request",
+      reason: "unrecognised request"
     };
   }
-
   return {
     intent: matched.intent,
     args: chatIds.length > 0 ? { chatIds: chatIds.join(",") } : {},
@@ -199,30 +143,10 @@ export function interpret(text: string): Proposal {
     requiresConfirmation: matched.requiresConfirmation,
     risk: matched.risk,
     available: matched.available,
-    reason: matched.reason,
+    reason: matched.reason
   };
 }
-
-export interface ValidationContext {
-  isOwner: boolean;
-  isCommunityAdmin: boolean;
-  inCommunity: boolean;
-  mode: AiMode;
-}
-
-export interface Validation {
-  allowed: boolean;
-  reason: string;
-  /** True when a person must confirm before the action runs. */
-  needsConfirmation: boolean;
-}
-
-/**
- * One policy gate for every proposal, whatever produced it. Read-only intents are allowed for a
- * community administrator; anything that changes state needs an administrator and confirmation,
- * and autopilot is refused outright in this build.
- */
-export function validateProposal(proposal: Proposal, context: ValidationContext): Validation {
+function validateProposal(proposal, context) {
   if (context.mode === "autopilot") {
     return { allowed: false, reason: "autopilot is not available in this build", needsConfirmation: true };
   }
@@ -239,7 +163,7 @@ export function validateProposal(proposal: Proposal, context: ValidationContext)
     return {
       allowed: false,
       reason: `${context.mode} mode cannot change anything`,
-      needsConfirmation: true,
+      needsConfirmation: true
     };
   }
   if (!context.inCommunity) {
@@ -250,3 +174,8 @@ export function validateProposal(proposal: Proposal, context: ValidationContext)
   }
   return { allowed: true, reason: "confirmation required", needsConfirmation: true };
 }
+export {
+  interpret,
+  looksLikeInjection,
+  validateProposal
+};

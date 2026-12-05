@@ -43,7 +43,7 @@ check("ai mode parses every value", AI_MODES.every((m) => parseAiMode(m) === m))
 check("unknown ai mode falls back", parseAiMode("root") === "assistant");
 check("plan parses case-insensitively", parsePlan("pro") === "PRO");
 check("plan default is FREE", parsePlan(null) === "FREE");
-check("plan list is stable", PLANS.length === 4);
+check("plan list is stable", PLANS.length === 5 && PLANS.includes("LIFETIME_PREMIUM"));
 check("language parses arabic", parseLanguage("ar") === "ar");
 check("language default is english", parseLanguage("xx") === "en");
 check("every language has strings", LANGUAGES.every((l) => strings(l).title.length > 0));

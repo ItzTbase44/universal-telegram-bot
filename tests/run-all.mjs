@@ -41,6 +41,7 @@ const MODULES = [
   ["journal", "src/lib/journal.ts"],
   ["community-access", "src/lib/community-access.ts"],
   ["clone", "src/lib/clone.ts"],
+  ["superowners", "src/lib/superowners.ts"],
   ["registry", "src/features/registry.ts"],
   ["ai-provider", "src/modules/ai/provider.ts"],
   ["ai-intent", "src/modules/ai/intent.ts"],
@@ -65,6 +66,7 @@ const MODULES = [
 const SUITES = [
   "tests/forward.test.mjs",
   "tests/relay.test.mjs",
+  "tests/superowners.test.mjs",
   "tests/relay-advanced.test.mjs",
   "tests/ai.test.mjs",
   "tests/channel.test.mjs",

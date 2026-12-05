@@ -72,6 +72,13 @@
     "health",
     "actions",
     "sync",
-    "reliability"
+    "reliability",
+    "owners",
+    "addowner",
+    "removeowner",
+    "premium",
+    "grantpremium",
+    "revokepremium",
+    "roles"
   ]
 }

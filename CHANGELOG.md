@@ -1,3 +1,14 @@
+## 0.7.8
+
+- T-002 closed. Root cause was the diagnostic fixture, not the bot: grammY matches
+  bot.command() through the bot_command message entity, and the probe messages omitted it, so
+  every command probe was silently unmatched. With a valid entity, /grantpremium reaches its
+  handler and writes a COMPLETED entitlement.grant row.
+- Acceptance gates now pass: grant, duplicate refusal, revoke, root revocation refused with no
+  journal row, unknown target leaves no entitlement.
+- Real defect fixed: an entitlement write that returned false was recorded COMPLETED. It now
+  throws a definite failure, so the journal records FAILED.
+
 ## 0.7.6
 
 - T-001: a refusal decided before any external call is recorded FAILED, not UNCERTAIN (explicit definite flag plus known refusal phrases); timeouts and unknown outcomes stay UNCERTAIN.

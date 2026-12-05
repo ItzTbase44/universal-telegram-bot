@@ -129,7 +129,15 @@ async function writeEntitlement(deps, ctx, target, plan, kind) {
         authStatus: "super_owner",
         idempotencyKey: `entitlement:${kind}:${target}:${plan}`
       },
-      () => deps.users.setPlan(target, plan)
+      async () => {
+        const written = await deps.users.setPlan(target, plan);
+        if (!written) {
+          const refusal = new Error("entitlement write returned false");
+          refusal.definite = true;
+          throw refusal;
+        }
+        return true;
+      }
     );
   } catch (error) {
     await deps.systemEvents({

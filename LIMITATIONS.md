@@ -453,3 +453,14 @@ Next step (single pass, no speculative deploys): make the system-event sink and 
 return their failure reason, then run one probe and read the result. Added defensively in 0.7.7:
 permanentRoots() unions the deployment secret with the permanent pair, so a missing env value can
 never strip root authority; covered by unit tests.
+
+## T-002 root cause (closed, build 0.7.8)
+
+The premium commands were never broken in production. grammY matches `bot.command()` through
+the `bot_command` message entity; the diagnostic probes I sent omitted `entities`, so every
+command probe was silently unmatched and I read that as a handler failure. Proof: adding a
+valid entity made `/grantpremium` reach its handler, write `entitlement.grant` COMPLETED and
+change the stored plan. Test fixtures must always include command entities.
+
+One real defect was found and fixed on the way: an entitlement write that returned false was
+journalled COMPLETED. It now throws a definite failure, so the journal records FAILED.

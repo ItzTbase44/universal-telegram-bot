@@ -47,7 +47,16 @@ async function writeEntitlement(
       authStatus: "super_owner",
       idempotencyKey: `entitlement:${kind}:${target}:${plan}`,
     },
-      () => deps.users.setPlan(target, plan),
+      async () => {
+        const written = await deps.users.setPlan(target, plan);
+        if (!written) {
+          // The mutation did not land: a definite failure, not a completed action.
+          const refusal = new Error("entitlement write returned false");
+          (refusal as Error & { definite?: boolean }).definite = true;
+          throw refusal;
+        }
+        return true;
+      },
     );
   } catch (error) {
     // Surface the real reason instead of a silent no-op.
@@ -231,6 +240,7 @@ export function registerOwnerManagement(bot: Composer<Context>, deps: BotDeps): 
 
   bot.command("grantpremium", async (ctx) => {
     if (await denyIfNotOwner(deps, ctx, "/grantpremium")) return;
+
     const target = targetOf(ctx.match as string);
     const verdict = protectRoot(permanentRoots(deps.config.ownerIds), ctx.from!.id, target, "grant");
     if (!verdict.allowed) {

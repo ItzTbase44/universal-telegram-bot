@@ -30,3 +30,19 @@ SYNTHETIC_VERIFIED, LIVE_VERIFIED, PRODUCTION_ENABLED, BLOCKED.
 Status: NOT_STARTED. Owner: agent. Priority: P0.
 The system-event sink and the journal store must return or record their failure reason instead of
 logging a warning. Acceptance: one probe produces a stored row explaining a rejected write.
+
+
+## T-020 RBAC eleven-role matrix — DONE (0.7.9)
+
+Acceptance: matrix unit-tested (escalation, suspension, aliases), /roles and /setrole live-verified,
+root re-role refused with no journal row.
+
+## T-021 Canonical fixture builder — DONE (0.7.9)
+
+Acceptance: builders for all eight update kinds; malformed command flagged fixture-invalid; tests prove
+the missing bot_command entity is caught before it can be read as a bot defect.
+
+## T-022 Smart Shield persistence — OPEN (next)
+
+Acceptance: persistent state (level, previous, since, expires, actor, policy, incident), transition
+history, expiry handling, /guard surface showing real state.

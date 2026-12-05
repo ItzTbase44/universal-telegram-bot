@@ -1,8 +1,68 @@
+// src/lib/rbac.ts
+var PLATFORM_ROLES = [
+  "SUPER_OWNER",
+  "GLOBAL_OWNER",
+  "GLOBAL_ADMIN",
+  "SECURITY_ADMIN",
+  "AUTOMATION_ADMIN",
+  "CONTENT_ADMIN",
+  "SUPPORT_ADMIN",
+  "COMMUNITY_ADMIN",
+  "PREMIUM_USER",
+  "STANDARD_USER",
+  "SUSPENDED_USER"
+];
+var ROLE_ALIASES = {
+  REGISTERED_USER: "STANDARD_USER",
+  RESTRICTED_USER: "SUSPENDED_USER",
+  USER: "STANDARD_USER"
+};
+var ALL = [
+  "owners.manage",
+  "admins.manage",
+  "roles.manage",
+  "entitlements.manage",
+  "communities.manage",
+  "guard.manage",
+  "relay.manage",
+  "gate.manage",
+  "flow.manage",
+  "studio.publish",
+  "vault.manage",
+  "support.manage",
+  "insight.view",
+  "ai.use",
+  "journal.view",
+  "system.health"
+];
+var ROLE_PERMISSIONS = {
+  SUPER_OWNER: ALL,
+  GLOBAL_OWNER: ALL.filter((permission) => permission !== "owners.manage"),
+  GLOBAL_ADMIN: ["admins.manage", "roles.manage", "communities.manage", "guard.manage", "relay.manage", "gate.manage", "flow.manage", "studio.publish", "vault.manage", "support.manage", "insight.view", "ai.use", "journal.view", "system.health"],
+  SECURITY_ADMIN: ["guard.manage", "gate.manage", "journal.view", "system.health"],
+  AUTOMATION_ADMIN: ["relay.manage", "flow.manage", "journal.view", "system.health"],
+  CONTENT_ADMIN: ["studio.publish", "vault.manage", "journal.view"],
+  SUPPORT_ADMIN: ["support.manage", "insight.view"],
+  COMMUNITY_ADMIN: ["communities.manage", "gate.manage", "insight.view"],
+  PREMIUM_USER: ["ai.use", "insight.view"],
+  STANDARD_USER: [],
+  SUSPENDED_USER: []
+};
+function isPlatformRole(value) {
+  return typeof value === "string" && PLATFORM_ROLES.includes(value);
+}
+function parsePlatformRole(value) {
+  const raw = String(value ?? "").trim().toUpperCase();
+  if (isPlatformRole(raw)) return raw;
+  return ROLE_ALIASES[raw] ?? "STANDARD_USER";
+}
+
 // src/lib/users.ts
+var ROLES = [...PLATFORM_ROLES];
 var AI_MODES = ["assistant", "copilot", "autopilot", "shadow"];
 var PLANS = ["FREE", "PRO", "BUSINESS", "ENTERPRISE", "LIFETIME_PREMIUM"];
 var LANGUAGES = ["en", "bn", "ar"];
-var ROLES = ["GLOBAL_OWNER", "REGISTERED_USER", "RESTRICTED_USER"];
+var LEGACY_ROLES = ["GLOBAL_OWNER", "STANDARD_USER", "SUSPENDED_USER"];
 var USER_STATE_TTL_MS = 15 * 60 * 1e3;
 var LAST_SEEN_WRITE_MS = 10 * 60 * 1e3;
 function pick(allowed, value, fallback) {
@@ -27,7 +87,7 @@ function languageFromCode(value) {
   return "en";
 }
 function parseRole(value) {
-  return pick(ROLES, value, "REGISTERED_USER");
+  return parsePlatformRole(value);
 }
 function parseStatus(value) {
   return String(value ?? "").trim().toLowerCase() === "suspended" ? "suspended" : "active";
@@ -62,10 +122,9 @@ function mapUser(record) {
   };
 }
 function reconcileRole(stored, isOwner) {
-  if (isOwner) return "GLOBAL_OWNER";
-  if (stored === "GLOBAL_OWNER") return "REGISTERED_USER";
-  if (stored === "RESTRICTED_USER") return "RESTRICTED_USER";
-  return "REGISTERED_USER";
+  if (isOwner) return "SUPER_OWNER";
+  if (stored === "SUPER_OWNER") return "STANDARD_USER";
+  return stored;
 }
 function isStateExpired(profile, now = Date.now()) {
   if (!profile.state) return true;
@@ -136,7 +195,7 @@ var UserRepository = class {
       first_name: text(input.firstName, 128),
       language_code: text(input.languageCode, 16),
       language: languageFromCode(input.languageCode),
-      role: reconcileRole("REGISTERED_USER", input.isOwner),
+      role: reconcileRole("STANDARD_USER", input.isOwner),
       ai_mode: "assistant",
       plan: "FREE",
       status: "active",
@@ -235,6 +294,7 @@ var UserRepository = class {
 export {
   AI_MODES,
   LANGUAGES,
+  LEGACY_ROLES,
   PLANS,
   ROLES,
   USER_STATE_TTL_MS,

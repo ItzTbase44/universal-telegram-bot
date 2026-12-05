@@ -6,6 +6,7 @@ import type { Composer, Context } from "grammy/web";
 import type { BotDeps } from "../types";
 import { denyIfNotOwner, escapeHtml } from "../ui/guard";
 import { newActionRef } from "../lib/journal";
+import { PLATFORM_ROLES, ROLE_PERMISSIONS, canAssign, parsePlatformRole, roleLabel } from "../lib/rbac";
 import {
   permanentRoots,
   entitlementsFor,
@@ -202,7 +203,7 @@ export function registerOwnerManagement(bot: Composer<Context>, deps: BotDeps): 
         idempotencyKey: `owner:revoke:${target}`,
       },
       async () => {
-        const ok = await deps.users.setRole(target!, "REGISTERED_USER");
+        const ok = await deps.users.setRole(target!, "STANDARD_USER");
         if (!ok) throw new Error("role write failed");
         return { target };
       },
@@ -282,20 +283,73 @@ export function registerOwnerManagement(bot: Composer<Context>, deps: BotDeps): 
 
   bot.command("roles", async (ctx) => {
     if (await denyIfNotOwner(deps, ctx, "/roles")) return;
-    const lines = [
-      "🧩 <b>ROLES</b>",
-      "",
-      "<b>SUPER_OWNER</b> permanent roots, equal authority, immutable from inside the bot",
-      "<b>GLOBAL_OWNER</b> delegated owner, assigned with /addowner",
-      "<b>REGISTERED_USER</b> default account",
-      "<b>RESTRICTED_USER</b> suspended account",
-      "",
-      "<i>Not implemented yet: the granular SECURITY / AUTOMATION / CONTENT / SUPPORT / COMMUNITY",
-      "administrator roles and per-engine permission matrix.</i>",
-    ];
+    const lines = ["🧩 <b>PLATFORM ROLES</b>", ""];
+    for (const role of PLATFORM_ROLES) {
+      const label = roleLabel(role);
+      lines.push(`<b>${role}</b> ${escapeHtml(label.en)} · ${ROLE_PERMISSIONS[role].length} permissions`);
+    }
+    lines.push("", "<i>Assign with /setrole &lt;user id&gt; &lt;ROLE&gt;. SUPER_OWNER is permanent and never assigned here.</i>");
     await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
   });
 
-  // Visibility is not authorization: every command above re-checks ownership itself.
-  void isSuperOwner;
+  bot.command("setrole", async (ctx) => {
+    if (await denyIfNotOwner(deps, ctx, "/setrole")) return;
+    const parts = String(ctx.match ?? "").trim().split(/\s+/);
+    const target = targetOf(parts[0] ?? "");
+    const wanted = parsePlatformRole(parts[1] ?? "");
+    if (!target || !parts[1]) {
+      await ctx.reply("Usage: /setrole <user id> <ROLE>");
+      return;
+    }
+    // Root identities are permanent: their role is never rewritten from inside the bot.
+    if (isSuperOwner(deps.config.ownerIds, target)) {
+      await ctx.reply("⛔ Permanent super owners cannot be re-roled.");
+      return;
+    }
+    const actor = await deps.users.get(ctx.from!.id);
+    const actorRole = isSuperOwner(deps.config.ownerIds, ctx.from!.id)
+      ? "SUPER_OWNER"
+      : parsePlatformRole(actor?.role);
+    const verdict = canAssign(actorRole, wanted);
+    if (!verdict.allowed) {
+      await ctx.reply(`⛔ ${escapeHtml(verdict.reason)}`);
+      return;
+    }
+    const profile = await deps.users.get(target);
+    if (!profile) {
+      await ctx.reply("⛔ That user has never started the bot.");
+      return;
+    }
+    const outcome = await deps.journal.run(
+      {
+        actionRef: newActionRef("r"),
+        updateId: Number(ctx.update.update_id ?? 0),
+        actorId: ctx.from!.id,
+        chatId: ctx.chat?.id ?? ctx.from!.id,
+        engine: "core",
+        actionType: "role.assign",
+        args: { target, role: wanted, from: profile.role },
+        risk: "material",
+        authStatus: "super_owner",
+        idempotencyKey: `role:${target}:${wanted}:from:${profile.role}`,
+      },
+      async () => {
+        const written = await deps.users.setRole(target, wanted);
+        if (!written) {
+          const refusal = new Error("role write returned false");
+          (refusal as Error & { definite?: boolean }).definite = true;
+          throw refusal;
+        }
+        return true;
+      },
+    );
+    const after = await deps.users.get(target);
+    const confirmed = outcome.ok && after?.role === wanted;
+    await ctx.reply(
+      confirmed
+        ? `✅ <code>${target}</code> is now <b>${wanted}</b>.`
+        : `⛔ Role not changed. Stored role: ${escapeHtml(String(after?.role ?? "unknown"))}.`,
+      { parse_mode: "HTML" },
+    );
+  });
 }

@@ -23,6 +23,7 @@ const DESCRIPTIONS: Record<string, string> = {
   grantpremium: "Grant lifetime premium",
   revokepremium: "Revoke premium",
   roles: "Role matrix",
+  setrole: "Assign a platform role to a registered user",
   ai: "AI interpretation and proposals",
   gate: "Join requests, approval policy, invite links",
   help: "Show available commands",

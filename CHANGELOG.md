@@ -1,3 +1,15 @@
+## 0.7.9
+
+- Eleven-role RBAC (src/lib/rbac.ts): SUPER_OWNER, GLOBAL_OWNER, GLOBAL_ADMIN, SECURITY_ADMIN,
+  AUTOMATION_ADMIN, CONTENT_ADMIN, SUPPORT_ADMIN, COMMUNITY_ADMIN, PREMIUM_USER, STANDARD_USER,
+  SUSPENDED_USER; per-role permission matrix; rank-based escalation guard; suspension blocks all.
+- Legacy role names migrate on read (REGISTERED_USER to STANDARD_USER, RESTRICTED_USER to SUSPENDED_USER);
+  the allowlist now reconciles to SUPER_OWNER instead of GLOBAL_OWNER.
+- /roles shows the real matrix; /setrole assigns a role through the journal with a read-back check,
+  refuses to re-role a permanent root, and refuses to assign above the actor's own rank.
+- Canonical Telegram fixture builders (src/lib/fixtures.ts) with validateUpdate/assertValidUpdate, so a
+  command fixture without a bot_command entity is reported as fixture-invalid instead of a bot defect.
+
 ## 0.7.8
 
 - T-002 closed. Root cause was the diagnostic fixture, not the bot: grammY matches

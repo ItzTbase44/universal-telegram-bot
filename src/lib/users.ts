@@ -5,7 +5,9 @@
 // is reconciled against it on every upsert. A stored role can therefore never be used
 // to escalate, and a removed owner loses the role on their next interaction.
 
-export type PlatformRole = "SUPER_OWNER" | "GLOBAL_OWNER" | "REGISTERED_USER" | "RESTRICTED_USER";
+import { PLATFORM_ROLES, parsePlatformRole, type PlatformRole } from "./rbac";
+export type { PlatformRole };
+export const ROLES: PlatformRole[] = [...PLATFORM_ROLES];
 export type AiMode = "assistant" | "copilot" | "autopilot" | "shadow";
 export type Plan = "FREE" | "PRO" | "BUSINESS" | "ENTERPRISE" | "LIFETIME_PREMIUM";
 export type Language = "en" | "bn" | "ar";
@@ -14,7 +16,7 @@ export type AccountStatus = "active" | "suspended";
 export const AI_MODES: AiMode[] = ["assistant", "copilot", "autopilot", "shadow"];
 export const PLANS: Plan[] = ["FREE", "PRO", "BUSINESS", "ENTERPRISE", "LIFETIME_PREMIUM"];
 export const LANGUAGES: Language[] = ["en", "bn", "ar"];
-export const ROLES: PlatformRole[] = ["GLOBAL_OWNER", "REGISTERED_USER", "RESTRICTED_USER"];
+export const LEGACY_ROLES: PlatformRole[] = ["GLOBAL_OWNER", "STANDARD_USER", "SUSPENDED_USER"];
 
 /** A conversation state older than this is treated as abandoned and ignored. */
 export const USER_STATE_TTL_MS = 15 * 60 * 1000;
@@ -80,7 +82,7 @@ export function languageFromCode(value: unknown): Language {
 }
 
 export function parseRole(value: unknown): PlatformRole {
-  return pick(ROLES, value, "REGISTERED_USER");
+  return parsePlatformRole(value);
 }
 
 export function parseStatus(value: unknown): AccountStatus {
@@ -123,10 +125,10 @@ export function mapUser(record: Record<string, unknown>): UserProfile | null {
 
 /** The role a stored record must have, given the live owner allowlist. */
 export function reconcileRole(stored: PlatformRole, isOwner: boolean): PlatformRole {
-  if (isOwner) return "GLOBAL_OWNER";
-  if (stored === "GLOBAL_OWNER") return "REGISTERED_USER";
-  if (stored === "RESTRICTED_USER") return "RESTRICTED_USER";
-  return "REGISTERED_USER";
+  // The allowlist is authoritative for roots; everything else keeps its stored role.
+  if (isOwner) return "SUPER_OWNER";
+  if (stored === "SUPER_OWNER") return "STANDARD_USER";
+  return stored;
 }
 
 export function isStateExpired(profile: UserProfile, now = Date.now()): boolean {
@@ -212,7 +214,7 @@ export class UserRepository {
       first_name: text(input.firstName, 128),
       language_code: text(input.languageCode, 16),
       language: languageFromCode(input.languageCode),
-      role: reconcileRole("REGISTERED_USER", input.isOwner),
+      role: reconcileRole("STANDARD_USER", input.isOwner),
       ai_mode: "assistant",
       plan: "FREE",
       status: "active",

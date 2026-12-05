@@ -41,3 +41,10 @@ Tests: 979 across 25 suites · typecheck clean
   as described in LIMITATIONS.md.
 - 988 tests across 26 suites, typecheck clean, bundle sha256 b5eaa352eab98555, source hash 0ebda39d816010fb.
 
+## 0.7.9 (2026-12-05)
+
+Hash 7edf940b66989bfe, bundle 321,420 bytes, 1143 tests / 33 suites, typecheck clean.
+Eleven-role RBAC live: /roles matrix, /setrole journalled with read-back (live-verified: role.assign
+COMPLETED for a non-root user, refused with no journal row for a permanent root). Canonical fixture
+builders with validateUpdate/assertValidUpdate close the T-002 fixture defect class.
+Next: Smart Shield persistence (T-006), invite-link encryption decision, then STUDIO/VAULT/SUPPORT.

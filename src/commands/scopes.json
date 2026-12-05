@@ -79,6 +79,7 @@
     "premium",
     "grantpremium",
     "revokepremium",
-    "roles"
+    "roles",
+    "setrole"
   ]
 }

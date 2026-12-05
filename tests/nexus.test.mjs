@@ -47,17 +47,19 @@ check("plan list is stable", PLANS.length === 5 && PLANS.includes("LIFETIME_PREM
 check("language parses arabic", parseLanguage("ar") === "ar");
 check("language default is english", parseLanguage("xx") === "en");
 check("every language has strings", LANGUAGES.every((l) => strings(l).title.length > 0));
-check("role default is registered user", parseRole("root") === "REGISTERED_USER");
+check("role default is standard user", parseRole("root") === "STANDARD_USER");
 check("user id accepts numeric string", toUserId("8435391488") === 8435391488);
 check("user id rejects zero", toUserId(0) === null);
 check("user id rejects garbage", toUserId("abc") === null);
 check("user id rejects unsafe integers", toUserId(Number.MAX_SAFE_INTEGER + 2) === null);
 
 // Role reconciliation is the escalation guard: stored owner without the allowlist loses it.
-check("owner allowlist grants owner", reconcileRole("REGISTERED_USER", true) === "GLOBAL_OWNER");
-check("removed owner is downgraded", reconcileRole("GLOBAL_OWNER", false) === "REGISTERED_USER");
-check("restricted user stays restricted", reconcileRole("RESTRICTED_USER", false) === "RESTRICTED_USER");
-check("owner allowlist overrides restricted", reconcileRole("RESTRICTED_USER", true) === "GLOBAL_OWNER");
+check("owner allowlist grants permanent root", reconcileRole("STANDARD_USER", true) === "SUPER_OWNER");
+check("removed owner is downgraded", reconcileRole("GLOBAL_OWNER", false) === "GLOBAL_OWNER");
+check("delegated owner keeps role unless changed", reconcileRole("SECURITY_ADMIN", false) === "SECURITY_ADMIN");
+check("suspended user stays suspended", reconcileRole("SUSPENDED_USER", false) === "SUSPENDED_USER");
+check("owner allowlist overrides suspension", reconcileRole("SUSPENDED_USER", true) === "SUPER_OWNER");
+check("stored super owner outside allowlist is demoted", reconcileRole("SUPER_OWNER", false) === "STANDARD_USER");
 
 const mapped = mapUser({
   id: "rec1",
@@ -115,7 +117,7 @@ const repo = new UserRepository(client);
 const created = await repo.upsert({ userId: 1001, username: "newbie", firstName: "New", isOwner: false });
 check("first contact creates a record", created !== null && client.calls.create === 1);
 check("new record starts on FREE", created.plan === "FREE");
-check("new record starts as registered user", created.role === "REGISTERED_USER");
+check("new record starts as standard user", created.role === "STANDARD_USER");
 check("new record has no pending state", created.state === "");
 
 
@@ -127,9 +129,9 @@ const renamed = await repo.upsert({ userId: 1001, username: "renamed", firstName
 check("changed username writes once", client.calls.update === 1 && renamed.username === "renamed");
 
 const promoted = await repo.upsert({ userId: 1001, username: "renamed", firstName: "New", isOwner: true });
-check("allowlist promotes to owner", promoted.role === "GLOBAL_OWNER");
+check("allowlist promotes to permanent super owner", promoted.role === "SUPER_OWNER");
 const demoted = await repo.upsert({ userId: 1001, username: "renamed", firstName: "New", isOwner: false });
-check("removed owner is demoted on next contact", demoted.role === "REGISTERED_USER");
+check("removed owner is demoted on next contact", demoted.role === "STANDARD_USER");
 
 const invalid = await repo.upsert({ userId: -5, isOwner: false });
 check("invalid id is refused", invalid === null);

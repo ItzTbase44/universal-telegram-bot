@@ -1,4 +1,51 @@
+// src/lib/rbac.ts
+var PLATFORM_ROLES = [
+  "SUPER_OWNER",
+  "GLOBAL_OWNER",
+  "GLOBAL_ADMIN",
+  "SECURITY_ADMIN",
+  "AUTOMATION_ADMIN",
+  "CONTENT_ADMIN",
+  "SUPPORT_ADMIN",
+  "COMMUNITY_ADMIN",
+  "PREMIUM_USER",
+  "STANDARD_USER",
+  "SUSPENDED_USER"
+];
+var ALL = [
+  "owners.manage",
+  "admins.manage",
+  "roles.manage",
+  "entitlements.manage",
+  "communities.manage",
+  "guard.manage",
+  "relay.manage",
+  "gate.manage",
+  "flow.manage",
+  "studio.publish",
+  "vault.manage",
+  "support.manage",
+  "insight.view",
+  "ai.use",
+  "journal.view",
+  "system.health"
+];
+var ROLE_PERMISSIONS = {
+  SUPER_OWNER: ALL,
+  GLOBAL_OWNER: ALL.filter((permission) => permission !== "owners.manage"),
+  GLOBAL_ADMIN: ["admins.manage", "roles.manage", "communities.manage", "guard.manage", "relay.manage", "gate.manage", "flow.manage", "studio.publish", "vault.manage", "support.manage", "insight.view", "ai.use", "journal.view", "system.health"],
+  SECURITY_ADMIN: ["guard.manage", "gate.manage", "journal.view", "system.health"],
+  AUTOMATION_ADMIN: ["relay.manage", "flow.manage", "journal.view", "system.health"],
+  CONTENT_ADMIN: ["studio.publish", "vault.manage", "journal.view"],
+  SUPPORT_ADMIN: ["support.manage", "insight.view"],
+  COMMUNITY_ADMIN: ["communities.manage", "gate.manage", "insight.view"],
+  PREMIUM_USER: ["ai.use", "insight.view"],
+  STANDARD_USER: [],
+  SUSPENDED_USER: []
+};
+
 // src/lib/users.ts
+var ROLES = [...PLATFORM_ROLES];
 var AI_MODES = ["assistant", "copilot", "autopilot", "shadow"];
 var PLANS = ["FREE", "PRO", "BUSINESS", "ENTERPRISE", "LIFETIME_PREMIUM"];
 var USER_STATE_TTL_MS = 15 * 60 * 1e3;

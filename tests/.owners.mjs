@@ -41,6 +41,117 @@ function newActionRef(prefix, now = Date.now(), random = Math.random()) {
   return `${prefix}${time}${noise}`.slice(0, 16);
 }
 
+// src/lib/rbac.ts
+var PLATFORM_ROLES = [
+  "SUPER_OWNER",
+  "GLOBAL_OWNER",
+  "GLOBAL_ADMIN",
+  "SECURITY_ADMIN",
+  "AUTOMATION_ADMIN",
+  "CONTENT_ADMIN",
+  "SUPPORT_ADMIN",
+  "COMMUNITY_ADMIN",
+  "PREMIUM_USER",
+  "STANDARD_USER",
+  "SUSPENDED_USER"
+];
+var ROLE_ALIASES = {
+  REGISTERED_USER: "STANDARD_USER",
+  RESTRICTED_USER: "SUSPENDED_USER",
+  USER: "STANDARD_USER"
+};
+var ALL = [
+  "owners.manage",
+  "admins.manage",
+  "roles.manage",
+  "entitlements.manage",
+  "communities.manage",
+  "guard.manage",
+  "relay.manage",
+  "gate.manage",
+  "flow.manage",
+  "studio.publish",
+  "vault.manage",
+  "support.manage",
+  "insight.view",
+  "ai.use",
+  "journal.view",
+  "system.health"
+];
+var ROLE_PERMISSIONS = {
+  SUPER_OWNER: ALL,
+  GLOBAL_OWNER: ALL.filter((permission) => permission !== "owners.manage"),
+  GLOBAL_ADMIN: ["admins.manage", "roles.manage", "communities.manage", "guard.manage", "relay.manage", "gate.manage", "flow.manage", "studio.publish", "vault.manage", "support.manage", "insight.view", "ai.use", "journal.view", "system.health"],
+  SECURITY_ADMIN: ["guard.manage", "gate.manage", "journal.view", "system.health"],
+  AUTOMATION_ADMIN: ["relay.manage", "flow.manage", "journal.view", "system.health"],
+  CONTENT_ADMIN: ["studio.publish", "vault.manage", "journal.view"],
+  SUPPORT_ADMIN: ["support.manage", "insight.view"],
+  COMMUNITY_ADMIN: ["communities.manage", "gate.manage", "insight.view"],
+  PREMIUM_USER: ["ai.use", "insight.view"],
+  STANDARD_USER: [],
+  SUSPENDED_USER: []
+};
+var RANK = {
+  SUPER_OWNER: 100,
+  GLOBAL_OWNER: 80,
+  GLOBAL_ADMIN: 60,
+  SECURITY_ADMIN: 50,
+  AUTOMATION_ADMIN: 50,
+  CONTENT_ADMIN: 50,
+  SUPPORT_ADMIN: 50,
+  COMMUNITY_ADMIN: 40,
+  PREMIUM_USER: 20,
+  STANDARD_USER: 10,
+  SUSPENDED_USER: 0
+};
+function isPlatformRole(value) {
+  return typeof value === "string" && PLATFORM_ROLES.includes(value);
+}
+function parsePlatformRole(value) {
+  const raw = String(value ?? "").trim().toUpperCase();
+  if (isPlatformRole(raw)) return raw;
+  return ROLE_ALIASES[raw] ?? "STANDARD_USER";
+}
+function roleRank(role) {
+  return RANK[role];
+}
+function can(role, permission) {
+  if (role === "SUSPENDED_USER") return false;
+  return ROLE_PERMISSIONS[role].includes(permission);
+}
+function isAssignable(role) {
+  return role !== "SUPER_OWNER";
+}
+function canAssign(actorRole, targetRole) {
+  if (actorRole === "SUSPENDED_USER") return { allowed: false, reason: "a suspended account cannot assign roles" };
+  if (!isAssignable(targetRole)) return { allowed: false, reason: "SUPER_OWNER is permanent and cannot be assigned here" };
+  if (targetRole === "GLOBAL_OWNER" && actorRole !== "SUPER_OWNER") {
+    return { allowed: false, reason: "only a permanent super owner may create a delegated owner" };
+  }
+  if (roleRank(actorRole) < roleRank(targetRole)) {
+    return { allowed: false, reason: "that role is above your own authority" };
+  }
+  if (!can(actorRole, "roles.manage")) return { allowed: false, reason: "you cannot manage roles" };
+  return { allowed: true, reason: "" };
+}
+function roleLabel(role) {
+  const labels = {
+    SUPER_OWNER: ["Permanent super owner", "\u09B8\u09CD\u09A5\u09BE\u09AF\u09BC\u09C0 \u09B8\u09C1\u09AA\u09BE\u09B0 \u0993\u09A8\u09BE\u09B0", "\u0627\u0644\u0645\u0627\u0644\u0643 \u0627\u0644\u0623\u0639\u0644\u0649 \u0627\u0644\u062F\u0627\u0626\u0645"],
+    GLOBAL_OWNER: ["Delegated owner", "\u09AA\u09CD\u09B0\u09A4\u09BF\u09A8\u09BF\u09A7\u09BF \u0993\u09A8\u09BE\u09B0", "\u0645\u0627\u0644\u0643 \u0645\u0641\u0648\u0651\u0636"],
+    GLOBAL_ADMIN: ["Global administrator", "\u0997\u09CD\u09B2\u09CB\u09AC\u09BE\u09B2 \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8", "\u0645\u062F\u064A\u0631 \u0639\u0627\u0645"],
+    SECURITY_ADMIN: ["Security administrator", "\u09A8\u09BF\u09B0\u09BE\u09AA\u09A4\u09CD\u09A4\u09BE \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8", "\u0645\u062F\u064A\u0631 \u0623\u0645\u0646"],
+    AUTOMATION_ADMIN: ["Automation administrator", "\u0985\u099F\u09CB\u09AE\u09C7\u09B6\u09A8 \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8", "\u0645\u062F\u064A\u0631 \u0623\u062A\u0645\u062A\u0629"],
+    CONTENT_ADMIN: ["Content administrator", "\u0995\u09A8\u099F\u09C7\u09A8\u09CD\u099F \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8", "\u0645\u062F\u064A\u0631 \u0645\u062D\u062A\u0648\u0649"],
+    SUPPORT_ADMIN: ["Support administrator", "\u09B8\u09BE\u09AA\u09CB\u09B0\u09CD\u099F \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8", "\u0645\u062F\u064A\u0631 \u062F\u0639\u0645"],
+    COMMUNITY_ADMIN: ["Community administrator", "\u0995\u09AE\u09BF\u0989\u09A8\u09BF\u099F\u09BF \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8", "\u0645\u062F\u064A\u0631 \u0645\u062C\u062A\u0645\u0639"],
+    PREMIUM_USER: ["Premium user", "\u09AA\u09CD\u09B0\u09BF\u09AE\u09BF\u09AF\u09BC\u09BE\u09AE \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0\u0995\u09BE\u09B0\u09C0", "\u0645\u0633\u062A\u062E\u062F\u0645 \u0645\u0645\u064A\u0632"],
+    STANDARD_USER: ["Standard user", "\u09B8\u09BE\u09A7\u09BE\u09B0\u09A3 \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0\u0995\u09BE\u09B0\u09C0", "\u0645\u0633\u062A\u062E\u062F\u0645 \u0639\u0627\u062F\u064A"],
+    SUSPENDED_USER: ["Suspended", "\u09B8\u09CD\u09A5\u0997\u09BF\u09A4", "\u0645\u0648\u0642\u0648\u0641"]
+  };
+  const [en, bn, ar] = labels[role];
+  return { en, bn, ar };
+}
+
 // src/lib/superowners.ts
 var LIFETIME_PLAN = "LIFETIME_PREMIUM";
 var PERMANENT_ROOTS = [8435391488, 9052925280];
@@ -273,7 +384,7 @@ function registerOwnerManagement(bot, deps) {
         idempotencyKey: `owner:revoke:${target}`
       },
       async () => {
-        const ok = await deps.users.setRole(target, "REGISTERED_USER");
+        const ok = await deps.users.setRole(target, "STANDARD_USER");
         if (!ok) throw new Error("role write failed");
         return { target };
       }
@@ -338,20 +449,69 @@ function registerOwnerManagement(bot, deps) {
   });
   bot.command("roles", async (ctx) => {
     if (await denyIfNotOwner(deps, ctx, "/roles")) return;
-    const lines = [
-      "\u{1F9E9} <b>ROLES</b>",
-      "",
-      "<b>SUPER_OWNER</b> permanent roots, equal authority, immutable from inside the bot",
-      "<b>GLOBAL_OWNER</b> delegated owner, assigned with /addowner",
-      "<b>REGISTERED_USER</b> default account",
-      "<b>RESTRICTED_USER</b> suspended account",
-      "",
-      "<i>Not implemented yet: the granular SECURITY / AUTOMATION / CONTENT / SUPPORT / COMMUNITY",
-      "administrator roles and per-engine permission matrix.</i>"
-    ];
+    const lines = ["\u{1F9E9} <b>PLATFORM ROLES</b>", ""];
+    for (const role of PLATFORM_ROLES) {
+      const label = roleLabel(role);
+      lines.push(`<b>${role}</b> ${escapeHtml(label.en)} \xB7 ${ROLE_PERMISSIONS[role].length} permissions`);
+    }
+    lines.push("", "<i>Assign with /setrole &lt;user id&gt; &lt;ROLE&gt;. SUPER_OWNER is permanent and never assigned here.</i>");
     await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
   });
-  void isSuperOwner;
+  bot.command("setrole", async (ctx) => {
+    if (await denyIfNotOwner(deps, ctx, "/setrole")) return;
+    const parts = String(ctx.match ?? "").trim().split(/\s+/);
+    const target = targetOf(parts[0] ?? "");
+    const wanted = parsePlatformRole(parts[1] ?? "");
+    if (!target || !parts[1]) {
+      await ctx.reply("Usage: /setrole <user id> <ROLE>");
+      return;
+    }
+    if (isSuperOwner(deps.config.ownerIds, target)) {
+      await ctx.reply("\u26D4 Permanent super owners cannot be re-roled.");
+      return;
+    }
+    const actor = await deps.users.get(ctx.from.id);
+    const actorRole = isSuperOwner(deps.config.ownerIds, ctx.from.id) ? "SUPER_OWNER" : parsePlatformRole(actor?.role);
+    const verdict = canAssign(actorRole, wanted);
+    if (!verdict.allowed) {
+      await ctx.reply(`\u26D4 ${escapeHtml(verdict.reason)}`);
+      return;
+    }
+    const profile = await deps.users.get(target);
+    if (!profile) {
+      await ctx.reply("\u26D4 That user has never started the bot.");
+      return;
+    }
+    const outcome = await deps.journal.run(
+      {
+        actionRef: newActionRef("r"),
+        updateId: Number(ctx.update.update_id ?? 0),
+        actorId: ctx.from.id,
+        chatId: ctx.chat?.id ?? ctx.from.id,
+        engine: "core",
+        actionType: "role.assign",
+        args: { target, role: wanted, from: profile.role },
+        risk: "material",
+        authStatus: "super_owner",
+        idempotencyKey: `role:${target}:${wanted}:from:${profile.role}`
+      },
+      async () => {
+        const written = await deps.users.setRole(target, wanted);
+        if (!written) {
+          const refusal = new Error("role write returned false");
+          refusal.definite = true;
+          throw refusal;
+        }
+        return true;
+      }
+    );
+    const after = await deps.users.get(target);
+    const confirmed = outcome.ok && after?.role === wanted;
+    await ctx.reply(
+      confirmed ? `\u2705 <code>${target}</code> is now <b>${wanted}</b>.` : `\u26D4 Role not changed. Stored role: ${escapeHtml(String(after?.role ?? "unknown"))}.`,
+      { parse_mode: "HTML" }
+    );
+  });
 }
 export {
   registerOwnerManagement

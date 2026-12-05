@@ -61,3 +61,19 @@ Note: a real publish was NOT performed (irreversible) — pending an authorized 
 
 ## T-024 SUPPORT tickets — OPEN (next)
 ## T-025 VAULT file manager — OPEN (next)
+
+
+## T-024 NEXUS SUPPORT — DONE (0.8.1)
+Acceptance: five statuses, illegal transitions refused, thread capped at 40, read-back on status
+writes, tenant confidentiality. Live: OPEN -> RESOLVED -> CLOSED with closed_at.
+
+## T-025 NEXUS VAULT — DONE (0.8.1)
+Acceptance: register by Telegram reference, duplicate by file_unique_id, search/tag/category,
+rename, soft delete, honest retrieval failure, tenant isolation. Live: /vault add state reached.
+
+## T-026 STUDIO publish of NEXUS_STUDIO_TEST_080 — BLOCKED (owner confirmation)
+Draft 6b136f07ddb2be465ce4428b reached DRAFT then discarded after verification. A real publish to
+-1003911836508 needs explicit owner authorization.
+
+## T-027 NEXUS INSIGHT — OPEN (next)
+## T-028 NEXUS FLOW — OPEN

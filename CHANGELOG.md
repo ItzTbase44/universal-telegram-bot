@@ -1,3 +1,17 @@
+## 0.8.1
+
+- T-024 NEXUS SUPPORT complete: /support opens tickets (subject + description), user and admin
+  replies, assign to self, resolve, reopen, close, my-tickets list, support queue, and an owner
+  /tickets summary. Statuses are OPEN / IN_PROGRESS / WAITING_FOR_USER / RESOLVED / CLOSED with
+  illegal transitions refused; every status write is read back before it is reported. Ticket
+  threads are bounded to the newest 40 messages and visible only to the author or support.manage.
+- T-025 NEXUS VAULT complete: /vault stores Telegram file references per chat (images, videos,
+  documents, audio), duplicate detection by file_unique_id, search by name or tag, category
+  browsing, rename, tag and move, authorized retrieval with an honest failure message when
+  Telegram refuses an expired reference, and confirmed soft deletion. Tenant isolation is by chat.
+- New command surfaces: /support, /vault, /tickets. Support ticket status enum aligned to the
+  approved five states.
+
 ## 0.8.0
 
 - T-022 Smart Shield persistence: new TelegramShieldState entity, one row per community, holding

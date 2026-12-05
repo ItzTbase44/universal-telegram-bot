@@ -2,7 +2,7 @@
 //
 // A post is published only after an explicit confirm tap, and the Telegram call is wrapped in
 // the Action Journal so an uncertain outcome is recorded as UNCERTAIN and never retried here.
-import type { Bot } from "grammy/web";
+import type { Composer, Context } from "grammy/web";
 import type { BotDeps } from "../types";
 import { newActionRef } from "../lib/journal";
 import { denyIfNotOwner, escapeHtml } from "../ui/guard";
@@ -29,7 +29,7 @@ function preview(post: StudioPost, destTitle: string): string {
   ].join("\n");
 }
 
-export function registerStudioCommands(bot: Bot, deps: BotDeps): void {
+export function registerStudioCommands(bot: Composer<Context>, deps: BotDeps): void {
   const studio = (): StudioRepository | null => {
     const client = deps.studio;
     return client ? new StudioRepository(client) : null;
@@ -174,7 +174,7 @@ export function registerStudioCommands(bot: Bot, deps: BotDeps): void {
         idempotencyKey: `studio:${post.id}`,
       },
       async () => {
-        const sent = await bot.api.sendMessage(post.destChatId, post.body);
+        const sent = await ctx.api.sendMessage(post.destChatId, post.body);
         return { messageId: sent.message_id };
       },
     );

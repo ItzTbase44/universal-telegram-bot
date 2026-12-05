@@ -15,6 +15,9 @@ import { registerChannelCommands } from "./channel";
 import { registerForwardCommands } from "./forward";
 import { registerWarningCommands } from "./warnings";
 import { registerNexusCommands } from "./nexus";
+import { registerStudioCommands } from "./studio";
+import { registerSupportCommands } from "./support";
+import { registerVaultCommands } from "./vault";
 import { registerCommunityCommands } from "./communities";
 import { registerDnaCommands } from "./dna";
 import { registerDnaCallbacks } from "./dna-ui";
@@ -31,6 +34,9 @@ import { registerGuardCommands } from "./guard";
 import { registerGateCommands } from "./gate";
 
 export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
+  registerStudioCommands(bot, deps);
+  registerSupportCommands(bot, deps);
+  registerVaultCommands(bot, deps);
   registerNexusCommands(bot, deps);
   registerCommunityCommands(bot, deps);
   registerDnaCommands(bot, deps);

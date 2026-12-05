@@ -172,6 +172,8 @@ export interface BotDeps {
   forwardEvents: ForwardEventRepository;
   shieldStore: import("./lib/shield-store").ShieldStore;
   studio: import("./lib/studio").StudioClient;
+  support: import("./lib/support").TicketClient;
+  vault: import("./lib/vault").VaultClient;
   /** Persistent account registry and per-user preferences. */
   users: UserRepository;
   /** Audit trail for privileged and lifecycle actions. */

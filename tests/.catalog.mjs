@@ -9,7 +9,9 @@ var scopes_default = {
     "cancel",
     "communities",
     "config",
-    "permissions"
+    "permissions",
+    "support",
+    "vault"
   ],
   group: [
     "rules",
@@ -82,7 +84,8 @@ var scopes_default = {
     "revokepremium",
     "roles",
     "setrole",
-    "studio"
+    "studio",
+    "tickets"
   ]
 };
 
@@ -98,6 +101,9 @@ var DESCRIPTIONS = {
   grantpremium: "Grant lifetime premium",
   revokepremium: "Revoke premium",
   studio: "Compose, preview and publish a post",
+  tickets: "Support queue summary for owners",
+  vault: "Store and retrieve Telegram files",
+  support: "Open or manage support tickets",
   roles: "Role matrix",
   setrole: "Assign a platform role to a registered user",
   ai: "AI interpretation and proposals",

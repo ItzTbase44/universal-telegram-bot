@@ -57,3 +57,17 @@ recovery armed, expiry stamped) and shield.transition COMPLETED in the journal; 
 verification with previous_level ELEVATED retained. NEXUS STUDIO vertical workflow shipped:
 /studio compose -> preview -> confirm -> publish -> journal -> history over TelegramStudioPost.
 Next: SUPPORT, VAULT, then INSIGHT/FLOW; invite-link encryption still needs a key decision.
+
+## 0.8.1 (2026-12-05)
+
+Hash b4e336b12b0d35c2, bundle 356,302 bytes, 1254 tests / 35 suites, typecheck clean.
+T-024 SUPPORT and T-025 VAULT shipped and live-verified. ROOT CAUSE of the earlier false positive:
+the studio/support/vault engines were registered in src/bot.ts, which does not host command
+registration; the real entry is src/commands/index.ts. A webhook probe returned ok:true with no
+handler running, so "menu responded" was never evidence. Fixed by registering in index.ts and by
+requiring a side effect (stored row) as acceptance.
+Live evidence: sp:new set state support:new; text created ticket 6b136efcc4941d1424e8bbc1 (OPEN,
+1 message); sp:rs -> RESOLVED; sp:cl -> CLOSED with closed_at. st:n set studio:compose; text created
+TelegramStudioPost 6b136f07ddb2be465ce4428b DRAFT for -1003911836508 with body NEXUS_STUDIO_TEST_080;
+st:d -> FAILED "discarded by author". v:a set vault:add.
+Next: INSIGHT and FLOW, then the authorized NEXUS_STUDIO_TEST_080 publish (needs owner confirmation).

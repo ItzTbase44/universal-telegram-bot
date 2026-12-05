@@ -8,6 +8,8 @@ import { SecurityModeStore } from "../modules/guard/mode";
 import { ShieldStore } from "../lib/shield-store";
 import type { ShieldClient } from "../lib/shield-store";
 import type { StudioClient } from "../lib/studio";
+import type { TicketClient } from "../lib/support";
+import type { VaultClient } from "../lib/vault";
 import { JoinRequestStore } from "../lib/gate";
 import type { GateClient } from "../lib/gate";
 import { createBot } from "../bot";
@@ -100,6 +102,8 @@ const deps: BotDeps = {
   journal: null as unknown as BotDeps["journal"],
   shieldStore: null as unknown as BotDeps["shieldStore"],
   studio: null as unknown as BotDeps["studio"],
+  support: null as unknown as BotDeps["support"],
+  vault: null as unknown as BotDeps["vault"],
   topics: null as unknown as BotDeps["topics"],
   commandSync: null as unknown as BotDeps["commandSync"],
   templateStore: null as unknown as BotDeps["templateStore"],
@@ -157,6 +161,8 @@ function bindRequestEntities(request: Request): void {
   );
   deps.shieldStore = new ShieldStore(entities.TelegramShieldState as unknown as ShieldClient);
   deps.studio = entities.TelegramStudioPost as unknown as StudioClient;
+  deps.support = entities.TelegramSupportTicket as unknown as TicketClient;
+  deps.vault = entities.TelegramVaultFile as unknown as VaultClient;
   deps.users = new UserRepository(entities.TelegramUser as unknown as UserClient);
   deps.channels = new ChannelRepository(
     entities.TelegramChannel as unknown as ChannelStoreClient,

@@ -355,3 +355,22 @@ the function are per-request and cannot survive it, and using incoming updates a
 be fake scheduling. Telegram-native expiry is used where it genuinely exists (invite link expiry,
 join request staleness). A backend-only architecture proposal for a real queue is the next step;
 no infrastructure has been purchased or provisioned.
+
+## RELAY status (build 0.7.3)
+
+The control center is live: a four-step rule wizard (source, destination, mode, caption), activation,
+pause, delete with confirmation, delivery history, failed and uncertain views, and a journalled synthetic
+test forward. Rules are created paused and only between communities the operator administers, with a live
+`getChatMember` check on both ends and a `can_post_messages` check for the bot at the destination.
+
+Live evidence: rule r1 (adda group to Itz Adda channel) was created paused, activated, test-delivered and
+paused again, with four COMPLETED journal rows. The first attempt, made as owner 8435391488, was refused
+because that account has left the destination channel; the run was repeated as owner 9052925280, who is
+creator in both. That refusal is the intended behaviour, not a fault.
+
+Not implemented, and not claimed: media albums (no durable buffering), delayed or scheduled forwarding (no
+durable scheduler), per-rule delivery limits, inline buttons on forwarded posts, topic destinations, and
+end-to-end forwarding of a real member message (needs one human message in the source group; bot-authored
+messages are not treated as community content). Forward mode cannot rewrite captions because Telegram does
+not allow it.
+

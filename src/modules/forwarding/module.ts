@@ -81,8 +81,19 @@ async function deliver(
     return;
   }
 
+  // Caption wrappers apply in copy mode only: Telegram cannot rewrite the caption of a
+  // natively forwarded message, so forward mode ignores prefix, suffix and replacement.
   const options: Record<string, unknown> = {};
-  if (caption !== null) options.caption = caption;
+  if (caption !== null) {
+    const wrapped = `${route.captionPrefix ?? ""}${caption}${route.captionSuffix ?? ""}`;
+    options.caption = wrapped.slice(0, 1024);
+  }
+
+  // One delivery function per mode, so the journal records what was actually attempted.
+  const send = (): Promise<unknown> =>
+    route.deliveryMode === "forward"
+      ? ctx.api.forwardMessage(route.destChatId, sourceChatId, message.message_id)
+      : ctx.api.copyMessage(route.destChatId, sourceChatId, message.message_id, options);
 
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     // The copy is a consequential external action, so its intent is journalled before the
@@ -94,7 +105,7 @@ async function deliver(
         actorId: Number((message.from as { id?: number } | undefined)?.id ?? 0),
         chatId: route.destChatId,
         engine: "relay",
-        actionType: "relay.copy",
+        actionType: route.deliveryMode === "forward" ? "relay.forward" : "relay.copy",
         args: {
           route: route.routeId,
           source: sourceChatId,
@@ -106,7 +117,7 @@ async function deliver(
         authStatus: "route_enabled",
         idempotencyKey: key,
       },
-      () => ctx.api.copyMessage(route.destChatId, sourceChatId, message.message_id, options),
+      send,
     );
 
     if (outcome.ok) {

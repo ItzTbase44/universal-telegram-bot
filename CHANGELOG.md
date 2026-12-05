@@ -1,3 +1,9 @@
+## 0.7.3
+
+- RELAY control center: 4-step rule wizard, activation/pause/delete, delivery history, failed and uncertain views, journalled synthetic test forward.
+- Forward routes gained delivery mode (copy or forward) and caption prefix/suffix; forward mode documented as unable to rewrite captions.
+- Webhook now also receives edited_message, channel_post and edited_channel_post (approved). Delivery still only reacts to new messages, so edits cannot duplicate a post.
+
 # Changelog
 
 ## 0.6.4 — 2026-12-03 (Smart Clone, discovery audit)

@@ -43,7 +43,8 @@
     "setlang",
     "dna",
     "templates",
-    "topics"
+    "topics",
+    "relay"
   ],
   "ownerGroup": [
     "register",

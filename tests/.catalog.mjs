@@ -44,7 +44,8 @@ var scopes_default = {
     "setlang",
     "dna",
     "templates",
-    "topics"
+    "topics",
+    "relay"
   ],
   ownerGroup: [
     "register",
@@ -79,6 +80,7 @@ var scopes_default = {
 var DESCRIPTIONS = {
   start: "Start the bot and show your Telegram ID",
   guard: "Security center: mode, anti-raid evidence, incidents",
+  relay: "Auto forwarding: rules, delivery history, test forward",
   gate: "Join requests, approval policy, invite links",
   help: "Show available commands",
   menu: "Open the NEXUS main menu",

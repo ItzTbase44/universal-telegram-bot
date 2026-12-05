@@ -31,3 +31,13 @@ Tests: 979 across 25 suites · typecheck clean
 ## Not operational
 - Captcha restriction, night-mode scheduling, automatic enforcement, durable scheduler.
 - RELAY control center, invite link revocation, broadcast, publishing, lockdown.
+
+## 0.7.3 (2026-12-05)
+
+- Webhook subscriptions: message, edited_message, channel_post, edited_channel_post, callback_query,
+  my_chat_member, chat_member, chat_join_request. Delivery reacts only to new messages, so an edit cannot
+  duplicate a post.
+- RELAY control center and route model (delivery mode, caption prefix and suffix) deployed and live-tested
+  as described in LIMITATIONS.md.
+- 988 tests across 26 suites, typecheck clean, bundle sha256 b5eaa352eab98555, source hash 0ebda39d816010fb.
+

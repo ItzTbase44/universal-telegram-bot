@@ -453,7 +453,11 @@ async function deliver(ctx, deps, route, message, caption) {
     return;
   }
   const options = {};
-  if (caption !== null) options.caption = caption;
+  if (caption !== null) {
+    const wrapped = `${route.captionPrefix ?? ""}${caption}${route.captionSuffix ?? ""}`;
+    options.caption = wrapped.slice(0, 1024);
+  }
+  const send = () => route.deliveryMode === "forward" ? ctx.api.forwardMessage(route.destChatId, sourceChatId, message.message_id) : ctx.api.copyMessage(route.destChatId, sourceChatId, message.message_id, options);
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const outcome = await deps.journal.run(
       {
@@ -462,7 +466,7 @@ async function deliver(ctx, deps, route, message, caption) {
         actorId: Number(message.from?.id ?? 0),
         chatId: route.destChatId,
         engine: "relay",
-        actionType: "relay.copy",
+        actionType: route.deliveryMode === "forward" ? "relay.forward" : "relay.copy",
         args: {
           route: route.routeId,
           source: sourceChatId,
@@ -474,7 +478,7 @@ async function deliver(ctx, deps, route, message, caption) {
         authStatus: "route_enabled",
         idempotencyKey: key
       },
-      () => ctx.api.copyMessage(route.destChatId, sourceChatId, message.message_id, options)
+      send
     );
     if (outcome.ok) {
       await deps.forwardEvents.record({
@@ -1650,7 +1654,7 @@ var FEATURE_STATUS = {
   scheduled: { status: "NOT_IMPLEMENTED", note: "durable scheduler not built" },
   broadcast: { status: "NOT_IMPLEMENTED", note: "stub only; must not be activated" },
   ai: { status: "NOT_IMPLEMENTED", note: "NEXUS AI not built" },
-  security: { status: "INTEGRATION_TESTED", note: "journal, owner console, GUARD event path wired; enforcement off, captcha and night schedule not operational" },
+  security: { status: "INTEGRATION_TESTED", note: "journal, owner console, GUARD events, GATE join requests; enforcement and captcha restrictions off" },
   health: { status: "LIVE_VERIFIED", note: "health and reliability views answered live" }
 };
 function statusFor(key) {

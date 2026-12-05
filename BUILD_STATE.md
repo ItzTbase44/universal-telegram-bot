@@ -91,3 +91,34 @@ encryption, AI provider.
 INSIGHT live acceptance: /insight now writes a stored observation (TelegramSystemEvent action
 insight.open) because a read-only engine has no other durable trace; the row was read back after
 deploy, so the handler demonstrably executed rather than merely being acknowledged.
+
+## 0.8.3 (2026-12-05)
+
+Hash 76432de1c2280397, bundle 389,693 bytes, commit a866132, 1442 tests / 38 suites, typecheck clean.
+NEW: tests/production-entry.test.mjs drives the real createBot() with the real registry and a
+recording fake API. 33 assertions, all passing: 17 commands across twelve engines reach handlers
+(/start /help /id /ping /status /insight /support /vault /studio /relay /gate /guard /ai /communities
+/owners /roles /flow), four callbacks route, a non-owner /insight is refused and writes no
+observation, a real group message fires an ACTIVE workflow with a COMPLETED run and the configured
+chat post, a repeated event does not double fire, synthetic chats never fire or DM owners, DISABLED
+workflows stay inert. This is the test that would have caught the 0.8.1 registration defect.
+CORRECTION: /community was never a registered command; the real one is /communities.
+SUPPORT expanded: staff priority buttons, unassign, keyword search over visible tickets only.
+Live evidence: ticket 6b13746460620fcd7a7a5593 created NORMAL, assigned (IN_PROGRESS), priority
+raised to HIGH and read back, unassigned with priority retained, search state consumed by the text
+handler.
+
+### Acceptance matrix (implementation vs production acceptance)
+| Engine | Impl | Integration-tested | Live-verified |
+| AI | deterministic interpreter only | yes (ai.test) | no real provider (blocked) |
+| GUARD | yes | yes (guard, guard-integration) | shield transitions live |
+| COMMUNITY | yes | yes (community, groupmanager) | /communities routed |
+| RELAY | yes | yes (relay, relay-advanced) | callbacks live; r1 human test blocked |
+| GATE | yes | yes (gate) | approval test blocked |
+| FLOW | yes | yes (insight-flow, production-entry) | event-driven verified in-harness, manual live |
+| STUDIO | yes | yes (shield-studio) | draft live; publish blocked on owner |
+| VAULT | yes | yes (support-vault) | /vault live; real file retrieval unverified |
+| INSIGHT | yes | yes (insight-flow) | /insight observation live |
+| SUPPORT | yes | yes (support-vault, production-entry) | priority/assign/search live |
+| COMMAND | yes | yes (rbac, superowners) | /owners /roles routed |
+| CORE | yes | yes (nexus, updates) | /start /help /id /ping live |

@@ -37,6 +37,8 @@ const MODULES = [
   ["insight", "src/lib/insight.ts"],
   ["flow", "src/lib/flow.ts"],
   ["flow-command", "src/commands/flow.ts"],
+  ["bot", "src/bot.ts"],
+  ["flow-events", "src/middleware/flow-events.ts"],
   ["nexusui", "src/ui/nexus.ts"],
   ["catalog", "src/commands/catalog.ts"],
   ["updates", "src/lib/updates.ts"],
@@ -83,6 +85,7 @@ const SUITES = [
   "tests/support-vault.test.mjs",
   "tests/insight-flow.test.mjs",
   "tests/engines.test.mjs",
+  "tests/production-entry.test.mjs",
   "tests/owner-premium.test.mjs",
   "tests/superowners.test.mjs",
   "tests/relay-advanced.test.mjs",
@@ -114,8 +117,11 @@ const SUITES = [
 ];
 
 for (const [name, source] of MODULES) {
+  // The full bot bundle keeps grammy external so Node resolves the real package: bundling
+  // grammy's node platform into ESM produces an unsupported dynamic require of "http".
+  const extra = name === "bot" ? ["--external:grammy", "--external:grammy/web"] : [];
   execFileSync("npx", ["esbuild", source, "--bundle", "--format=esm", "--platform=node",
-    `--outfile=tests/.${name}.mjs`, "--log-level=error"], { stdio: "inherit" });
+    `--outfile=tests/.${name}.mjs`, "--log-level=error", ...extra], { stdio: "inherit" });
 }
 
 let failed = 0;

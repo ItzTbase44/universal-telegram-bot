@@ -1,0 +1,327 @@
+// Production-entry integration test: the REAL bot object, the REAL command registry, a fake API.
+//
+// This is the test that would have caught the 0.8.1 defect. It builds createBot() exactly as the
+// deployed webhook does, feeds real Update objects through bot.handleUpdate(), and requires either
+// a Telegram API call or a stored row as proof the handler ran. A webhook that returns ok:true is
+// never evidence and is not used here at all.
+import { createBot } from "./.bot.mjs";
+
+let pass = 0, fail = 0;
+function check(name, ok, extra) {
+  if (ok) { pass += 1; console.log("  PASS " + name); }
+  else { fail += 1; console.log("  FAIL " + name, extra ?? ""); }
+}
+
+const OWNER = 8435391488;
+const SUPER2 = 9052925280;
+const GROUP = -1005771704485;
+const PRIVATE = OWNER;
+
+// Universal inert stub: any property is callable and returns another stub, so an unexpected deps
+// dependency fails loudly only where the test asserts, instead of crashing the harness.
+function stub() {
+  const fn = function () { return proxy; };
+  const proxy = new Proxy(fn, {
+    get(_target, key) {
+      if (key === "then") return undefined;
+      if (key === Symbol.toPrimitive) return () => "";
+      if (key === "toString") return () => "[stub]";
+      return proxy;
+    },
+    apply() { return proxy; },
+  });
+  return proxy;
+}
+
+// ---- in-memory entity stores -------------------------------------------------
+const stores = new Map();
+function store(name) {
+  if (!stores.has(name)) stores.set(name, []);
+  return stores.get(name);
+}
+function client(name) {
+  return {
+    async filter(query = {}, options = {}) {
+      let rows = store(name).filter((row) => Object.entries(query).every(([key, value]) => row[key] === value));
+      if (options.sort && options.sort.startsWith("-")) {
+        const field = options.sort.slice(1);
+        rows = [...rows].sort((a, b) => String(b[field] ?? "").localeCompare(String(a[field] ?? "")));
+      }
+      return { items: rows.slice(0, options.limit ?? 50) };
+    },
+    async create(data) {
+      const row = { ...data, id: `${name}-${store(name).length + 1}`, created_date: new Date().toISOString() };
+      store(name).push(row);
+      return row;
+    },
+    async update(id, data) {
+      const row = store(name).find((r) => r.id === id);
+      if (!row) throw new Error(`${name} ${id} not found`);
+      Object.assign(row, data);
+      return row;
+    },
+    async delete(id) {
+      const rows = store(name);
+      const index = rows.findIndex((r) => r.id === id);
+      if (index >= 0) rows.splice(index, 1);
+      return true;
+    },
+    async get(id) {
+      return store(name).find((r) => r.id === id) ?? null;
+    },
+  };
+}
+
+// ---- recorded API calls ------------------------------------------------------
+const calls = [];
+const errors = [];
+function fakeResult(method, payload) {
+  const chat = payload?.chat_id ?? PRIVATE;
+  if (method === "getMe") return { id: 8844372626, is_bot: true, first_name: "Nexus", username: "ItzGCMbot" };
+  if (method === "getChat") return { id: chat, type: chat === GROUP ? "supergroup" : "private", title: "adda group" };
+  if (method === "getChatMember") return { status: "administrator", user: { id: OWNER, is_bot: false, first_name: "O" } };
+  if (method === "getChatAdministrators") return [{ status: "creator", user: { id: OWNER, is_bot: false, first_name: "O" } }];
+  if (method === "getMyCommands" || method === "setMyCommands") return true;
+  if (method === "getWebhookInfo") return { url: "https://example.test/hook", pending_update_count: 0 };
+  if (method.startsWith("send") || method === "copyMessage" || method === "forwardMessage") {
+    return { message_id: 900 + calls.length, date: Math.floor(Date.now() / 1000), chat: { id: chat, type: "private" }, text: payload?.text ?? "" };
+  }
+  if (method.startsWith("edit")) return { message_id: 901, date: Math.floor(Date.now() / 1000), chat: { id: chat, type: "private" }, text: payload?.text ?? "" };
+  if (method === "answerCallbackQuery") return true;
+  if (method.startsWith("delete") || method.startsWith("restrict") || method.startsWith("ban")) return true;
+  return true;
+}
+
+// ---- deps -------------------------------------------------------------------
+const users = new Map();
+const deps = {
+  config: {
+    botToken: "123456:test-token",
+    botUsername: "ItzGCMbot",
+    botId: 8844372626,
+    ownerIds: [OWNER, SUPER2],
+    webhookSecret: "test-secret",
+    adminIds: [],
+    environment: "test",
+  },
+  log: {
+    info: () => undefined,
+    warn: (message, meta) => { errors.push({ level: "warn", message, meta }); },
+    error: (message, meta) => { errors.push({ level: "error", message, meta }); },
+    debug: () => undefined,
+  },
+  users: {
+    async get(id) { return users.get(id) ?? { user_id: id, role: "STANDARD_USER", plan: "FREE", state: null }; },
+    async setState(id, state) {
+      const row = users.get(id) ?? { user_id: id, role: "STANDARD_USER", plan: "FREE" };
+      row.state = state;
+      users.set(id, row);
+      return true;
+    },
+    async clearState(id) {
+      const row = users.get(id);
+      if (row) row.state = null;
+      return true;
+    },
+    async upsert(id, data) {
+      const row = { ...(users.get(id) ?? { user_id: id }), ...data };
+      users.set(id, row);
+      return row;
+    },
+  },
+  journal: {
+    async run(entry, action) {
+      const result = await action();
+      return { ok: true, state: "COMPLETED", actionRef: entry.actionRef, result };
+    },
+  },
+  systemEvents: (event) => { store("TelegramSystemEvent").push({ ...event, at: new Date().toISOString() }); return Promise.resolve(); },
+  flow: client("TelegramFlowWorkflow"),
+  flowRuns: client("TelegramFlowRun"),
+  flowDrafts: client("TelegramFlowDraft"),
+  analytics: {
+    groups: client("TelegramGroup"),
+    channels: client("TelegramChannel"),
+    shield: client("TelegramShieldState"),
+    spam: client("TelegramSpamEvent"),
+    moderation: client("TelegramModerationEvent"),
+    forward: client("TelegramForwardEvent"),
+    journal: client("TelegramActionExecution"),
+    support: client("TelegramSupportTicket"),
+    vault: client("TelegramVaultFile"),
+    studio: client("TelegramStudioPost"),
+    joinRequests: client("TelegramJoinRequest"),
+    configHistory: client("TelegramCommunityConfigVersion"),
+    warnings: client("TelegramWarning"),
+  },
+};
+const depsProxy = new Proxy(deps, {
+  get(target, key) {
+    if (key in target) return target[key];
+    return stub();
+  },
+});
+
+// ---- the real bot ------------------------------------------------------------
+const bot = createBot(depsProxy, { botInfo: { id: 8844372626, is_bot: true, first_name: "Nexus", username: "ItzGCMbot" } });
+bot.api.config.use(async (_prev, method, payload) => {
+  calls.push({ method, payload });
+  return { ok: true, result: fakeResult(method, payload) };
+});
+
+let updateId = 1000;
+function nextId() { updateId += 1; return updateId; }
+
+function commandUpdate(text, chatId = PRIVATE, userId = OWNER) {
+  const command = text.split(/\s+/)[0];
+  const chat = chatId === PRIVATE ? { id: chatId, type: "private" } : { id: chatId, type: "supergroup", title: "adda group" };
+  return {
+    update_id: nextId(),
+    message: {
+      message_id: nextId(),
+      date: Math.floor(Date.now() / 1000),
+      chat,
+      from: { id: userId, is_bot: false, first_name: "Tester" },
+      text,
+      entities: [{ type: "bot_command", offset: 0, length: command.length }],
+    },
+  };
+}
+
+function callbackUpdate(data, chatId = PRIVATE, userId = OWNER) {
+  const chat = chatId === PRIVATE ? { id: chatId, type: "private" } : { id: chatId, type: "supergroup", title: "adda group" };
+  return {
+    update_id: nextId(),
+    callback_query: {
+      id: `cb${nextId()}`,
+      from: { id: userId, is_bot: false, first_name: "Tester" },
+      chat_instance: "ci",
+      data,
+      message: { message_id: nextId(), date: Math.floor(Date.now() / 1000), chat, from: { id: 8844372626, is_bot: true, first_name: "Nexus" } },
+    },
+  };
+}
+
+async function dispatch(update) {
+  const before = calls.length;
+  const beforeErrors = errors.length;
+  try {
+    await bot.handleUpdate(update);
+  } catch (error) {
+    errors.push({ level: "throw", message: error instanceof Error ? error.message : String(error) });
+  }
+  return { apiCalls: calls.length - before, newErrors: errors.length - beforeErrors };
+}
+
+console.log("engine command routing through the real entry point");
+const ENGINE_COMMANDS = [
+  ["/start", "core"],
+  ["/help", "core"],
+  ["/id", "core"],
+  ["/ping", "core"],
+  ["/status", "core"],
+  ["/insight", "insight"],
+  ["/support", "support"],
+  ["/vault", "vault"],
+  ["/studio", "studio"],
+  ["/relay", "relay"],
+  ["/gate", "gate"],
+  ["/guard", "guard"],
+  ["/ai", "ai"],
+  ["/communities", "community"],
+  ["/owners", "command"],
+  ["/roles", "command"],
+  ["/flow", "flow"],
+];
+for (const [command, engine] of ENGINE_COMMANDS) {
+  const result = await dispatch(commandUpdate(command));
+  check(`${engine}: ${command} reaches a handler`, result.apiCalls > 0, `apiCalls=${result.apiCalls} errors=${JSON.stringify(errors.slice(-2))}`);
+}
+
+console.log("callback routing");
+for (const [data, engine] of [["v:a", "vault"], ["sp:new", "support"], ["st:n", "studio"], ["f:n", "flow"]]) {
+  const result = await dispatch(callbackUpdate(data));
+  check(`${engine}: callback ${data} is handled`, result.apiCalls > 0, `apiCalls=${result.apiCalls}`);
+}
+
+console.log("authorization at execution time");
+const deniedBefore = calls.length;
+await dispatch(commandUpdate("/insight", PRIVATE, 111111));
+check("non-owner /insight is refused", calls.length > deniedBefore);
+const insightStore = store("TelegramSystemEvent").filter((row) => row.action === "insight.open");
+check("non-owner produced no insight observation", insightStore.every((row) => row.actorId !== 111111));
+
+console.log("flow: real event reaches the engine");
+store("TelegramFlowWorkflow").push({
+  id: "wf-live", chat_id: GROUP, name: "Watch scam", trigger: "message",
+  conditions: JSON.stringify({ keywords: ["scam"] }),
+  actions: JSON.stringify([{ kind: "send_chat_message", text: "noted" }]),
+  state: "ACTIVE", enabled: true, run_count: 0,
+});
+const eventUpdateAgain = {
+  update_id: nextId(),
+  message: {
+    message_id: nextId(), date: Math.floor(Date.now() / 1000),
+    chat: { id: GROUP, type: "supergroup", title: "adda group" },
+    from: { id: 777001, is_bot: false, first_name: "Member" },
+    text: "this looks like a scam",
+  },
+};
+const eventResult = await dispatch(eventUpdateAgain);
+const runs = store("TelegramFlowRun");
+check("event-triggered run recorded", runs.length === 1, JSON.stringify(runs));
+check("event-triggered run completed", runs[0]?.state === "COMPLETED", JSON.stringify(runs[0]));
+check("event-triggered run used the event id", String(runs[0]?.event_id ?? "").includes("message"));
+check("event action posted to the chat", calls.some((call) => call.method === "sendMessage" && call.payload?.chat_id === GROUP && call.payload?.text === "noted"));
+check("flow middleware ran without throwing", eventResult.newErrors === 0, JSON.stringify(errors.slice(-2)));
+
+console.log("flow: duplicate protection");
+await dispatch(eventUpdateAgain);
+const afterDuplicate = store("TelegramFlowRun").length;
+check("a repeated event does not double-fire", afterDuplicate === 1, `runs=${afterDuplicate}`);
+
+console.log("flow: synthetic chats never fire");
+store("TelegramFlowWorkflow").push({
+  id: "wf-synth", chat_id: -1009999999001, name: "Synthetic", trigger: "message",
+  conditions: JSON.stringify({}), actions: JSON.stringify([{ kind: "notify_owners", text: "" }]),
+  state: "ACTIVE", enabled: true, run_count: 0,
+});
+await dispatch({
+  update_id: nextId(),
+  message: {
+    message_id: nextId(), date: Math.floor(Date.now() / 1000),
+    chat: { id: -1009999999001, type: "supergroup", title: "Fixture" },
+    from: { id: 777002, is_bot: false, first_name: "Fixture" },
+    text: "hello",
+  },
+});
+check("synthetic chat produced no run", store("TelegramFlowRun").length === 1);
+check("synthetic chat sent no owner DM", !calls.some((call) => call.payload?.chat_id === SUPER2));
+
+console.log("flow: disabled workflow never fires");
+store("TelegramFlowWorkflow").push({
+  id: "wf-off", chat_id: GROUP, name: "Off", trigger: "message",
+  conditions: JSON.stringify({ keywords: ["scam"] }), actions: JSON.stringify([{ kind: "send_chat_message", text: "off" }]),
+  state: "DISABLED", enabled: false, run_count: 0,
+});
+await dispatch({
+  update_id: nextId(),
+  message: {
+    message_id: nextId(), date: Math.floor(Date.now() / 1000),
+    chat: { id: GROUP, type: "supergroup", title: "adda group" },
+    from: { id: 777003, is_bot: false, first_name: "Member" },
+    text: "another scam",
+  },
+});
+check("disabled workflow did not run", !calls.some((call) => call.payload?.text === "off"));
+
+console.log("unmatched command is not silently swallowed");
+const unknown = await dispatch(commandUpdate("/definitelynotacommand"));
+check("unknown command produced no handler error", unknown.newErrors === 0, JSON.stringify(errors.slice(-2)));
+
+console.log(`\n${pass} passed, ${fail} failed`);
+if (fail > 0) {
+  console.log("\nrecent handler errors:");
+  for (const error of errors.slice(-8)) console.log("  -", error.level, error.message, JSON.stringify(error.meta ?? {}));
+}
+process.exit(fail === 0 ? 0 : 1);

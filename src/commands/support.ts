@@ -8,7 +8,7 @@ import type { BotDeps } from "../types";
 import { escapeHtml, denyIfNotOwner } from "../ui/guard";
 import { can, parsePlatformRole } from "../lib/rbac";
 import {
-  SupportRepository, isOpenStatus, nextStatus, type Ticket, type TicketStatus,
+  SupportRepository, isOpenStatus, nextStatus, parseThread, type Ticket, type TicketStatus,
 } from "../lib/support";
 
 const NEW_TICKET_STATE = "support:new";
@@ -45,6 +45,12 @@ export function registerSupportCommands(bot: Composer<Context>, deps: BotDeps): 
     const rows: Array<Array<{ text: string; callback_data: string }>> = [];
     if (isStaff) {
       rows.push([{ text: "🙋 Assign to me", callback_data: `sp:as:${ticket.id}` }]);
+      if (ticket.assignedTo !== null) rows.push([{ text: "↩️ Unassign", callback_data: `sp:ua:${ticket.id}` }]);
+      rows.push([
+        { text: `${ticket.priority === "HIGH" ? "• " : ""}🔴 High`, callback_data: `sp:pr:${ticket.id}:HIGH` },
+        { text: `${ticket.priority === "NORMAL" ? "• " : ""}🟡 Normal`, callback_data: `sp:pr:${ticket.id}:NORMAL` },
+        { text: `${ticket.priority === "LOW" ? "• " : ""}🟢 Low`, callback_data: `sp:pr:${ticket.id}:LOW` },
+      ]);
       rows.push([{ text: "✍️ Reply", callback_data: `sp:r:${ticket.id}` }]);
       if (ticket.status !== "RESOLVED" && ticket.status !== "CLOSED") {
         rows.push([{ text: "✅ Resolve", callback_data: `sp:rs:${ticket.id}` }]);
@@ -228,6 +234,53 @@ export function registerSupportCommands(bot: Composer<Context>, deps: BotDeps): 
     }).catch(() => undefined);
   });
 
+  // Priority changes and unassignment are staff actions on an existing ticket. Both write and then
+  // read back, so a silent database rejection can never be reported as a change.
+  bot.callbackQuery(/^sp:pr:([a-z0-9]+):(LOW|NORMAL|HIGH)$/, async (ctx) => {
+    if (!(await canManage(ctx.from.id))) {
+      return ctx.answerCallbackQuery({ text: "Support staff only", show_alert: true }).catch(() => undefined);
+    }
+    const ticketId = ctx.match[1]!;
+    const priority = ctx.match[2]!;
+    const before = await repo()?.get(ticketId) ?? null;
+    if (!before) return ctx.answerCallbackQuery({ text: "Ticket not found", show_alert: true }).catch(() => undefined);
+    try {
+      await deps.support.update(ticketId, { priority, updated_by: ctx.from.id });
+    } catch {
+      return ctx.answerCallbackQuery({ text: "Not saved", show_alert: true }).catch(() => undefined);
+    }
+    const after = await repo()?.get(ticketId) ?? null;
+    const ok = after?.priority === priority;
+    await ctx.answerCallbackQuery({ text: ok ? `Priority ${priority}` : "Not confirmed" }).catch(() => undefined);
+    if (!ok) return;
+    await ctx.reply(`🎫 <b>${escapeHtml(after!.subject)}</b>\nPriority is now <b>${priority}</b>.`, { parse_mode: "HTML" }).catch(() => undefined);
+  });
+
+  bot.callbackQuery(/^sp:ua:([a-z0-9]+)$/, async (ctx) => {
+    if (!(await canManage(ctx.from.id))) {
+      return ctx.answerCallbackQuery({ text: "Support staff only", show_alert: true }).catch(() => undefined);
+    }
+    const ticketId = ctx.match[1]!;
+    try {
+      await deps.support.update(ticketId, { assigned_to: null, updated_by: ctx.from.id });
+    } catch {
+      return ctx.answerCallbackQuery({ text: "Not saved", show_alert: true }).catch(() => undefined);
+    }
+    const after = await repo()?.get(ticketId) ?? null;
+    const ok = after !== null && after.assignedTo === null;
+    await ctx.answerCallbackQuery({ text: ok ? "Unassigned" : "Not confirmed" }).catch(() => undefined);
+    if (!ok) return;
+    await ctx.reply("↩️ Ticket is unassigned.", { parse_mode: "HTML" }).catch(() => undefined);
+  });
+
+  // Search runs over the caller's visible tickets only: staff search the queue, users their own.
+  bot.callbackQuery("sp:s", async (ctx) => {
+    const staff = await canManage(ctx.from.id);
+    await ctx.answerCallbackQuery().catch(() => undefined);
+    await deps.users.setState(ctx.from.id, staff ? "support:search:staff" : "support:search:mine");
+    await ctx.reply("🔎 Send a word or phrase from the ticket subject or messages.\n\n<i>/cancel to stop.</i>", { parse_mode: "HTML" }).catch(() => undefined);
+  });
+
   bot.callbackQuery(/^sp:v:([a-z0-9]+)$/, async (ctx) => {
     const store = repo();
     const ticket = store ? await store.get(ctx.match[1]!) : null;
@@ -309,4 +362,40 @@ export function registerSupportCommands(bot: Composer<Context>, deps: BotDeps): 
     ).catch(() => undefined);
   });
 
+
+  bot.on("message:text", async (ctx, next) => {
+    const userId = ctx.from?.id;
+    if (!userId || ctx.chat?.type !== "private") return next();
+    const text = (ctx.message.text ?? "").trim();
+    if (text === "" || text.startsWith("/")) return next();
+    const profile = await deps.users.get(userId);
+    const state = profile?.state ?? "";
+    if (!state.startsWith("support:search:")) return next();
+    const staff = state.endsWith(":staff");
+    await deps.users.clearState(userId);
+    let rows: Ticket[] = [];
+    try {
+      const store = repo();
+      if (!store) throw new Error("no store");
+      rows = staff ? await store.queue(100) : await store.byUser(userId, 100);
+    } catch {
+      await ctx.reply("🔎 Search is unavailable right now. Nothing was changed.").catch(() => undefined);
+      return;
+    }
+    const needle = text.toLowerCase();
+    const hits = rows.filter((ticket) =>
+      ticket.subject.toLowerCase().includes(needle) ||
+      parseThread((ticket as unknown as { thread?: string }).thread).some((entry) => entry.body.toLowerCase().includes(needle)),
+    ).slice(0, 5);
+    if (hits.length === 0) {
+      await ctx.reply(`🔎 No tickets match <i>${escapeHtml(text)}</i>.`, { parse_mode: "HTML" }).catch(() => undefined);
+      return;
+    }
+    await ctx.reply(`🔎 <b>${hits.length}</b> match(es) for <i>${escapeHtml(text)}</i>`, {
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: hits.map((ticket) => [{ text: `${ticket.status} · ${ticket.subject.slice(0, 26)}`, callback_data: `sp:v:${ticket.id}` }]),
+      },
+    }).catch(() => undefined);
+  });
 }

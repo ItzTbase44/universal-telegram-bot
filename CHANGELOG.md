@@ -1,3 +1,19 @@
+## 0.8.3
+
+- Production-entry integration test (tests/production-entry.test.mjs): builds the real bot through
+  createBot() with the real command registry and a recording fake Telegram API, then feeds real
+  Update objects through bot.handleUpdate(). It asserts that 17 commands spanning all twelve engines
+  reach a handler, that vault/support/studio/flow callbacks route, that a non-owner /insight is
+  refused without writing an observation, that a real group message fires an ACTIVE workflow and
+  records a COMPLETED run plus the configured chat message, that a repeated event does not double
+  fire, that synthetic fixture chats never fire or DM owners, and that DISABLED workflows stay inert.
+  grammy stays external in that bundle so Node resolves the real package.
+- NEXUS SUPPORT expansion: staff priority buttons (HIGH/NORMAL/LOW), unassign, and keyword search
+  over the caller's visible tickets (staff search the queue, users their own). Priority and
+  unassignment write and then read back before reporting success.
+- Root-cause note: the earlier "/community" routing assumption was wrong; the registered command is
+  /communities. The audit now checks the real registry rather than a guessed name.
+
 ## 0.8.2
 
 - T-027 NEXUS INSIGHT: /insight with range selection (today, 7 days, 30 days, all), overview,

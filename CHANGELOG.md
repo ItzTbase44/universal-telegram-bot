@@ -1,3 +1,14 @@
+## 0.7.4 (notes)
+
+- RELAY advanced filters are evaluated in delivery but have no UI toggles yet; see LIMITATIONS.
+- Real member-message forwarding test prepared: rule r1 restricted to the marker NEXUS_RELAY_TEST_074 and left paused pending owner authorisation.
+
+## 0.7.4
+
+- Advanced RELAY filters wired into delivery: link blocking, forwarded-message blocking, per-rule delivery limit, loop detection between rules, caption wrappers (copy mode only).
+- NEXUS AI foundation: deterministic intent interpreter, one policy gate for every proposal, provider registry that reports honestly when no credential exists, secret redaction, prompt-injection refusal.
+- /ai panel and /ai <request> interpretation; nothing is ever executed by interpretation.
+
 ## 0.7.3
 
 - RELAY control center: 4-step rule wizard, activation/pause/delete, delivery history, failed and uncertain views, journalled synthetic test forward.

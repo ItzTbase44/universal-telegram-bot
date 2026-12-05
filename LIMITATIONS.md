@@ -374,3 +374,32 @@ end-to-end forwarding of a real member message (needs one human message in the s
 messages are not treated as community content). Forward mode cannot rewrite captions because Telegram does
 not allow it.
 
+## RELAY advanced filters (build 0.7.4)
+
+Link blocking, forwarded-message blocking, per-rule delivery limits and cross-rule loop detection
+are evaluated in `src/lib/relay-rules.ts` and applied before every delivery attempt. They are
+**not yet configurable from the /relay interface**: the values live on the route record
+(`block_links`, `block_forwarded`, `delivery_limit`) and there is no toggle button, because a
+button without a handler would violate the no-dead-controls rule. Until a toggle exists, changing
+them means editing the rule record.
+
+Still not implemented in RELAY: media album grouping (needs a buffer, which needs durable
+execution), delayed and scheduled forwarding, edit synchronisation of destination messages,
+forum topic destinations, inline URL buttons on forwarded posts. Edited messages never produce a
+duplicate post: delivery runs only on `message` and `channel_post`, never on edited variants.
+
+## NEXUS AI (build 0.7.4)
+
+The AI engine is a deterministic interpreter, not a language model. It recognises nine intents,
+captures chat ids as data, refuses prompt-injection phrasing, and passes every proposal through
+one policy gate. No provider credential is configured, so no provider is contacted; the panel says
+"none configured" rather than implying otherwise. Assistant and copilot modes work locally.
+Shadow mode is not wired to events, and autopilot is refused by policy. Nothing is executed by
+interpretation alone.
+
+## Invite link manager (build 0.7.4)
+
+Still blocked. Persisting invite URLs requires authenticated encryption with a managed key, and
+no dedicated key material exists for this app yet. Rather than store plaintext links, the bot
+keeps showing a link once to its creator and does not retain it, so revocation remains
+unavailable.

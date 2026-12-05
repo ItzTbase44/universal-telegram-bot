@@ -17,6 +17,9 @@ export interface ForwardRoute {
   captionPrefix: string;
   captionSuffix: string;
   deliveryMode: "copy" | "forward";
+  blockLinks: boolean;
+  blockForwarded: boolean;
+  deliveryLimit: number;
   keywordsInclude: string[];
   keywordsExclude: string[];
   mediaTypes: string[];
@@ -53,6 +56,9 @@ export function toRoute(record: Record<string, unknown>): ForwardRoute {
     captionPrefix: String(record.caption_prefix ?? ""),
     captionSuffix: String(record.caption_suffix ?? ""),
     deliveryMode: String(record.delivery_mode ?? "").toLowerCase() === "forward" ? "forward" : "copy",
+    blockLinks: record.block_links === true,
+    blockForwarded: record.block_forwarded === true,
+    deliveryLimit: Number(record.delivery_limit ?? 0) || 0,
     keywordsInclude: parseList(String(record.keywords_include ?? "")),
     keywordsExclude: parseList(String(record.keywords_exclude ?? "")),
     mediaTypes: parseList(String(record.media_types ?? "")),

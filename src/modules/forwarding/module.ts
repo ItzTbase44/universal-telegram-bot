@@ -12,7 +12,8 @@ import type { BotDeps } from "../../types";
 import type { ForwardRoute } from "../../lib/forward-routes";
 import { newActionRef } from "../../lib/journal";
 import { classifyFailure, dedupeKey, shouldRetry } from "./plan";
-import { evaluate, mediaTypeOf } from "./filters";
+import { evaluate as evaluateBasic, mediaTypeOf } from "./filters";
+import { evaluateRule, type RuleView } from "../../lib/relay-rules";
 
 const ROUTE_TTL_MS = 60_000;
 const DEST_WINDOW_MS = 60_000;
@@ -162,13 +163,38 @@ async function run(ctx: Context, deps: BotDeps, message: MessageLike | undefined
     if (routes.length === 0) return;
 
     for (const route of routes) {
-      const decision = evaluate(route, message);
+      // Advanced filters first, then the original media/keyword/caption evaluation as the
+      // fallback for rules created before those filters existed.
+      const advanced = evaluateRule(toRuleView(route), message as never, {
+        delivered: route.deliveryLimit > 0 ? (await deps.forwardEvents.count(route.routeId)).value : 0,
+      });
+      const decision = advanced.forward ? advanced : evaluateBasic(route, message);
       if (!decision.forward) continue;
       await deliver(ctx, deps, route, message, decision.caption);
     }
   } catch (error) {
     deps.log.warn("forwarding failed", { error: String(error).slice(0, 160) });
   }
+}
+
+/** Maps a stored route onto the pure evaluator's view. */
+function toRuleView(route: ForwardRoute): RuleView {
+  return {
+    routeId: route.routeId,
+    sourceChatId: route.sourceChatId,
+    destChatId: route.destChatId,
+    enabled: route.enabled,
+    keywordsInclude: route.keywordsInclude,
+    keywordsExclude: route.keywordsExclude,
+    mediaTypes: route.mediaTypes,
+    blockLinks: route.blockLinks,
+    blockForwarded: route.blockForwarded,
+    deliveryLimit: route.deliveryLimit,
+    captionMode: route.captionMode,
+    captionTemplate: route.captionTemplate,
+    captionPrefix: route.captionPrefix,
+    captionSuffix: route.captionSuffix,
+  };
 }
 
 export function registerForwarding(bot: Composer<Context>, deps: BotDeps): void {

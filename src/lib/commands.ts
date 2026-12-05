@@ -38,6 +38,7 @@ export const COMMAND_REGISTRY: CommandSpec[] = [
   c("addchannel", ["private", "owner"], "Connect a channel", "চ্যানেল সংযুক্ত করুন", "ربط قناة"),
   c("config", ["private", "groupAdmin"], "Community configuration", "কমিউনিটি কনফিগ", "إعدادات المجتمع"),
   c("permissions", ["private", "groupAdmin"], "Permission Doctor", "পারমিশন ডক্টর", "طبيب الصلاحيات"),
+  c("ai", ["groupAdmin"], "AI assistant and proposals", "এআই সহায়ক ও প্রস্তাব", "المساعد الذكي والمقترحات"),
   c("relay", ["groupAdmin", "owner"], "Auto forwarding control center", "অটো ফরওয়ার্ডিং কেন্দ্র", "مركز التحويل التلقائي"),
   c("guard", ["groupAdmin"], "Security center", "নিরাপত্তা কেন্দ্র", "مركز الأمان"),
   c("gate", ["groupAdmin"], "Join requests and approval", "জয়েন রিকোয়েস্ট ও অনুমোদন", "طلبات الانضمام والموافقة"),

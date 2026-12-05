@@ -42,6 +42,9 @@ const MODULES = [
   ["community-access", "src/lib/community-access.ts"],
   ["clone", "src/lib/clone.ts"],
   ["registry", "src/features/registry.ts"],
+  ["ai-provider", "src/modules/ai/provider.ts"],
+  ["ai-intent", "src/modules/ai/intent.ts"],
+  ["relay-rules", "src/lib/relay-rules.ts"],
   ["events", "src/lib/events.ts"],
   ["evidence", "src/modules/guard/evidence.ts"],
   ["mode", "src/modules/guard/mode.ts"],
@@ -62,6 +65,8 @@ const MODULES = [
 const SUITES = [
   "tests/forward.test.mjs",
   "tests/relay.test.mjs",
+  "tests/relay-advanced.test.mjs",
+  "tests/ai.test.mjs",
   "tests/channel.test.mjs",
   "tests/groupmanager.test.mjs",
   "tests/welcome.test.mjs",

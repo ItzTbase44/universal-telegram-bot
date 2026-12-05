@@ -433,3 +433,23 @@ success when the stored plan did not change, so the bot cannot report a false gr
 
 Next diagnostic step: log the protectRoot verdict and the journal store return value for one
 call, then fix the branch that swallows the write. T-002 stays open.
+
+## T-002 investigation, build 0.7.7 (evidence, unresolved)
+
+Local reproduction passes: tests/owner-premium.test.mjs drives the real command handler with mocked
+deps and shows the journal intent, the stored plan and the correct refusal for a root target.
+Production differs. Established by controlled probe:
+- /owners is reachable: a non-owner invocation writes a denied:/owners audit row.
+- /grantpremium is not observably reachable: a non-owner invocation writes no denied:/grantpremium row.
+- No entitlement.grant / entitlement.revoke row appears in any state, and no system event appears
+  for probes that were added directly inside the handlers.
+
+Conclusion: the missing telemetry makes "no event" inconclusive, because the system-event sink
+swallows write failures (it logs a warning only). The sink must surface failures before this defect
+can be closed. Two candidate causes remain: the grant handler is not registered in the live bundle,
+or the journal store rejects the intent and the failure is discarded.
+
+Next step (single pass, no speculative deploys): make the system-event sink and the journal store
+return their failure reason, then run one probe and read the result. Added defensively in 0.7.7:
+permanentRoots() unions the deployment secret with the permanent pair, so a missing env value can
+never strip root authority; covered by unit tests.

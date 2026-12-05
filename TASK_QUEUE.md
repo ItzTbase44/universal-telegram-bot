@@ -24,3 +24,9 @@ SYNTHETIC_VERIFIED, LIVE_VERIFIED, PRODUCTION_ENABLED, BLOCKED.
 | T-017 | Insight | P3 | Reports | NOT_IMPLEMENTED | — |
 | T-018 | Support | P3 | Tickets | NOT_IMPLEMENTED | — |
 | T-019 | Core | P4 | Durable scheduler | BLOCKED | external backend approval |
+
+## T-002b — make write failures visible (next)
+
+Status: NOT_STARTED. Owner: agent. Priority: P0.
+The system-event sink and the journal store must return or record their failure reason instead of
+logging a warning. Acceptance: one probe produces a stored row explaining a rejected write.

@@ -10,6 +10,21 @@
 
 export const LIFETIME_PLAN = "LIFETIME_PREMIUM" as const;
 
+/**
+ * The permanent pair, as specified by the owner. The deployment secret is the primary source;
+ * these ids are the fallback so a missing env value can never silently strip root authority
+ * (which would leave root protection inert). Changing them requires a code and secrets change.
+ */
+export const PERMANENT_ROOTS: readonly number[] = [8435391488, 9052925280];
+
+/** Configured roots first, permanent pair always included. */
+export function permanentRoots(configured: readonly number[]): number[] {
+  const merged = new Set<number>();
+  for (const id of configured) merged.add(Number(id));
+  for (const id of PERMANENT_ROOTS) merged.add(id);
+  return [...merged];
+}
+
 export type Entitlement = {
   plan: typeof LIFETIME_PLAN;
   premium: true;

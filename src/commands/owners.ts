@@ -7,6 +7,7 @@ import type { BotDeps } from "../types";
 import { denyIfNotOwner, escapeHtml } from "../ui/guard";
 import { newActionRef } from "../lib/journal";
 import {
+  permanentRoots,
   entitlementsFor,
   forbidSelfAction,
   isSuperOwner,
@@ -117,7 +118,7 @@ export function registerOwnerManagement(bot: Composer<Context>, deps: BotDeps): 
   bot.command("addowner", async (ctx) => {
     if (await denyIfNotOwner(deps, ctx, "/addowner")) return;
     const target = targetOf(ctx.match as string);
-    const verdict = protectRoot(deps.config.ownerIds, ctx.from!.id, target, "delegate");
+    const verdict = protectRoot(permanentRoots(deps.config.ownerIds), ctx.from!.id, target, "delegate");
     const self = forbidSelfAction(ctx.from!.id, target);
     if (!verdict.allowed || !self.allowed) {
       await ctx.reply(`⛔ ${escapeHtml(verdict.allowed ? self.reason : verdict.reason)}`);
@@ -173,7 +174,7 @@ export function registerOwnerManagement(bot: Composer<Context>, deps: BotDeps): 
   bot.command("removeowner", async (ctx) => {
     if (await denyIfNotOwner(deps, ctx, "/removeowner")) return;
     const target = targetOf(ctx.match as string);
-    const verdict = protectRoot(deps.config.ownerIds, ctx.from!.id, target, "remove");
+    const verdict = protectRoot(permanentRoots(deps.config.ownerIds), ctx.from!.id, target, "remove");
     if (!verdict.allowed) {
       await ctx.reply(`⛔ ${escapeHtml(verdict.reason)}`);
       return;
@@ -209,7 +210,7 @@ export function registerOwnerManagement(bot: Composer<Context>, deps: BotDeps): 
   bot.command("premium", async (ctx) => {
     // Owner-only: the entitlement view names internal billing state.
     if (await denyIfNotOwner(deps, ctx, "/premium")) return;
-    const entitlements = entitlementsFor(deps.config.ownerIds, ctx.from!.id);
+    const entitlements = entitlementsFor(permanentRoots(deps.config.ownerIds), ctx.from!.id);
     if (!entitlements) {
       await ctx.reply("💎 No internal entitlement on this account.");
       return;
@@ -231,7 +232,7 @@ export function registerOwnerManagement(bot: Composer<Context>, deps: BotDeps): 
   bot.command("grantpremium", async (ctx) => {
     if (await denyIfNotOwner(deps, ctx, "/grantpremium")) return;
     const target = targetOf(ctx.match as string);
-    const verdict = protectRoot(deps.config.ownerIds, ctx.from!.id, target, "grant");
+    const verdict = protectRoot(permanentRoots(deps.config.ownerIds), ctx.from!.id, target, "grant");
     if (!verdict.allowed) {
       await ctx.reply(`⛔ ${escapeHtml(verdict.reason)}`);
       return;
@@ -253,7 +254,7 @@ export function registerOwnerManagement(bot: Composer<Context>, deps: BotDeps): 
   bot.command("revokepremium", async (ctx) => {
     if (await denyIfNotOwner(deps, ctx, "/revokepremium")) return;
     const target = targetOf(ctx.match as string);
-    const verdict = protectRoot(deps.config.ownerIds, ctx.from!.id, target, "revoke");
+    const verdict = protectRoot(permanentRoots(deps.config.ownerIds), ctx.from!.id, target, "revoke");
     if (!verdict.allowed) {
       await ctx.reply(`⛔ ${escapeHtml(verdict.reason)}`);
       return;

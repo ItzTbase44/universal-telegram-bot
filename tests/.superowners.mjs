@@ -1,5 +1,12 @@
 // src/lib/superowners.ts
 var LIFETIME_PLAN = "LIFETIME_PREMIUM";
+var PERMANENT_ROOTS = [8435391488, 9052925280];
+function permanentRoots(configured) {
+  const merged = /* @__PURE__ */ new Set();
+  for (const id of configured) merged.add(Number(id));
+  for (const id of PERMANENT_ROOTS) merged.add(id);
+  return [...merged];
+}
 var OWNER_ENTITLEMENTS = {
   plan: LIFETIME_PLAN,
   premium: true,
@@ -58,9 +65,11 @@ function ownerRoster(ownerIds) {
 export {
   LIFETIME_PLAN,
   OWNER_ENTITLEMENTS,
+  PERMANENT_ROOTS,
   entitlementsFor,
   forbidSelfAction,
   isSuperOwner,
   ownerRoster,
+  permanentRoots,
   protectRoot
 };

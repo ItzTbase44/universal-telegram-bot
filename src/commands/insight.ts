@@ -63,6 +63,15 @@ export function registerInsightCommands(bot: Composer<Context>, deps: BotDeps): 
     const userId = ctx.from?.id;
     if (!userId) return;
     if (await denyIfNotOwner(deps, ctx, "/insight")) return;
+    // Read-only engine: the stored observation is the only durable trace that the handler ran.
+    void deps.systemEvents({
+      kind: "module",
+      actorId: userId,
+      chatId: ctx.chat?.id ?? null,
+      action: "insight.open",
+      outcome: "info",
+      detail: "insight.open:today",
+    });
     const range = rangeFor("today");
     await ctx.reply(
       [

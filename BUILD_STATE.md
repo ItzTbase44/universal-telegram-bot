@@ -74,7 +74,7 @@ Next: INSIGHT and FLOW, then the authorized NEXUS_STUDIO_TEST_080 publish (needs
 
 ## 0.8.2 (2026-12-05)
 
-Hash 74caa9b2e0d46e85, bundle 386,549 bytes, 1409 tests / 37 suites, typecheck clean.
+Hash 711c5f9d344f01b4, bundle 386,688 bytes, 1409 tests / 37 suites, typecheck clean.
 T-027 INSIGHT and T-028 FLOW shipped. FLOW live-verified end to end: workflow created DISABLED,
 enabled ACTIVE, manual run journalled COMPLETED with run row, emergency stop DISABLED, run_count 1.
 Two real defects found and fixed by evidence, not by redeploying guesses:
@@ -87,3 +87,7 @@ src/commands/index.ts, an imported-but-uncalled engine, a command handled by two
 disconnected middleware now fails the build. Three duplicate /cancel handlers removed.
 Next: T-029 STUDIO publish (needs owner confirmation), GATE/RELAY/GUARDIAN completion, invite-link
 encryption, AI provider.
+
+INSIGHT live acceptance: /insight now writes a stored observation (TelegramSystemEvent action
+insight.open) because a read-only engine has no other durable trace; the row was read back after
+deploy, so the handler demonstrably executed rather than merely being acknowledged.

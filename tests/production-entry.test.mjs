@@ -166,6 +166,61 @@ const deps = {
     }
     return { ok: true, text: nativeAiAnswer, json: null, latencyMs: 99, error: "", errorKind: "none" };
   },
+  build: { version: "0.9.8", sourceHash: "testsourcehash", builtAt: "2026-12-05T00:00:00.000Z" },
+  counters: { received: 7, claimed: 7, duplicates: 1, ignored: 2, refused: 0, handlerFailures: 0 },
+  groups: {
+    async getGroup(chatId) {
+      const row = store("TelegramGroup").find((entry) => Number(entry.chat_id) === Number(chatId));
+      return row
+        ? { chatId: Number(row.chat_id), title: String(row.title ?? ""), status: String(row.status ?? "ACTIVE"), moderationMode: row.moderation_mode, dryRun: Boolean(row.dry_run), antispamEnabled: Boolean(row.antispam_enabled) }
+        : null;
+    },
+    async listGroups(limit = 20) {
+      return store("TelegramGroup").slice(0, limit).map((row) => ({
+        chatId: Number(row.chat_id), title: String(row.title ?? ""), status: String(row.status ?? "ACTIVE"),
+        moderationMode: row.moderation_mode, dryRun: Boolean(row.dry_run), antispamEnabled: Boolean(row.antispam_enabled),
+      }));
+    },
+  },
+  forwardRoutes: {
+    async forSource(chatId, limit = 20) {
+      return store("TelegramForwardRoute").filter((row) => Number(row.source_chat_id) === Number(chatId)).slice(0, limit).map((row) => ({
+        routeId: String(row.route_id), name: String(row.name ?? ""), sourceChatId: Number(row.source_chat_id),
+        destChatId: Number(row.dest_chat_id), enabled: Boolean(row.enabled), mediaTypes: row.media_types ?? "", keywordsInclude: row.keywords_include ?? "",
+      }));
+    },
+    async byRouteId(routeId) {
+      const row = store("TelegramForwardRoute").find((entry) => String(entry.route_id) === String(routeId));
+      return row ? { routeId: String(row.route_id), name: String(row.name ?? ""), sourceChatId: Number(row.source_chat_id), destChatId: Number(row.dest_chat_id), enabled: Boolean(row.enabled) } : null;
+    },
+    async all(limit = 100) {
+      return store("TelegramForwardRoute").slice(0, limit).map((row) => ({
+        routeId: String(row.route_id), name: String(row.name ?? ""), sourceChatId: Number(row.source_chat_id),
+        destChatId: Number(row.dest_chat_id), enabled: Boolean(row.enabled),
+      }));
+    },
+  },
+  forwardEvents: {
+    async count(routeId) {
+      return { value: store("TelegramForwardEvent").filter((row) => row.route_id === routeId).length, exact: true };
+    },
+    async recent(routeId, limit = 3) {
+      return store("TelegramForwardEvent").filter((row) => row.route_id === routeId).slice(0, limit);
+    },
+  },
+  shieldStore: {
+    async get(chatId) {
+      const row = store("TelegramShieldState").filter((entry) => Number(entry.chat_id) === Number(chatId)).pop();
+      return row ? { chatId: Number(row.chat_id), level: row.level, previousLevel: row.previous_level ?? null, evidence: row.evidence ?? "", since: row.since ?? "", expiresAt: row.expires_at ?? "", recoveryStatus: row.recovery_status ?? "" } : null;
+    },
+  },
+  gate: {
+    async snapshot() {
+      return { requests: [], approved: 0, rejected: 0, stale: 0, unavailable: false, policy: "manual", empty: true };
+    },
+  },
+  systemEventsRead: async ({ chatId, limit }) =>
+    store("TelegramSystemEvent").filter((row) => Number(row.chat_id) === Number(chatId)).slice(0, limit),
   channels: { list: async (limit = 10) => store("TelegramChannel").slice(0, limit).map((row) => ({ id: Number(row.chat_id ?? row.id), title: row.title, chatId: Number(row.chat_id ?? row.id) })) },
   support: client("TelegramSupportTicket"),
   studio: client("TelegramStudioPost"),
@@ -192,6 +247,61 @@ const deps = {
     }
     return { ok: true, text: nativeAiAnswer, json: null, latencyMs: 99, error: "", errorKind: "none" };
   },
+  build: { version: "0.9.8", sourceHash: "testsourcehash", builtAt: "2026-12-05T00:00:00.000Z" },
+  counters: { received: 7, claimed: 7, duplicates: 1, ignored: 2, refused: 0, handlerFailures: 0 },
+  groups: {
+    async getGroup(chatId) {
+      const row = store("TelegramGroup").find((entry) => Number(entry.chat_id) === Number(chatId));
+      return row
+        ? { chatId: Number(row.chat_id), title: String(row.title ?? ""), status: String(row.status ?? "ACTIVE"), moderationMode: row.moderation_mode, dryRun: Boolean(row.dry_run), antispamEnabled: Boolean(row.antispam_enabled) }
+        : null;
+    },
+    async listGroups(limit = 20) {
+      return store("TelegramGroup").slice(0, limit).map((row) => ({
+        chatId: Number(row.chat_id), title: String(row.title ?? ""), status: String(row.status ?? "ACTIVE"),
+        moderationMode: row.moderation_mode, dryRun: Boolean(row.dry_run), antispamEnabled: Boolean(row.antispam_enabled),
+      }));
+    },
+  },
+  forwardRoutes: {
+    async forSource(chatId, limit = 20) {
+      return store("TelegramForwardRoute").filter((row) => Number(row.source_chat_id) === Number(chatId)).slice(0, limit).map((row) => ({
+        routeId: String(row.route_id), name: String(row.name ?? ""), sourceChatId: Number(row.source_chat_id),
+        destChatId: Number(row.dest_chat_id), enabled: Boolean(row.enabled), mediaTypes: row.media_types ?? "", keywordsInclude: row.keywords_include ?? "",
+      }));
+    },
+    async byRouteId(routeId) {
+      const row = store("TelegramForwardRoute").find((entry) => String(entry.route_id) === String(routeId));
+      return row ? { routeId: String(row.route_id), name: String(row.name ?? ""), sourceChatId: Number(row.source_chat_id), destChatId: Number(row.dest_chat_id), enabled: Boolean(row.enabled) } : null;
+    },
+    async all(limit = 100) {
+      return store("TelegramForwardRoute").slice(0, limit).map((row) => ({
+        routeId: String(row.route_id), name: String(row.name ?? ""), sourceChatId: Number(row.source_chat_id),
+        destChatId: Number(row.dest_chat_id), enabled: Boolean(row.enabled),
+      }));
+    },
+  },
+  forwardEvents: {
+    async count(routeId) {
+      return { value: store("TelegramForwardEvent").filter((row) => row.route_id === routeId).length, exact: true };
+    },
+    async recent(routeId, limit = 3) {
+      return store("TelegramForwardEvent").filter((row) => row.route_id === routeId).slice(0, limit);
+    },
+  },
+  shieldStore: {
+    async get(chatId) {
+      const row = store("TelegramShieldState").filter((entry) => Number(entry.chat_id) === Number(chatId)).pop();
+      return row ? { chatId: Number(row.chat_id), level: row.level, previousLevel: row.previous_level ?? null, evidence: row.evidence ?? "", since: row.since ?? "", expiresAt: row.expires_at ?? "", recoveryStatus: row.recovery_status ?? "" } : null;
+    },
+  },
+  gate: {
+    async snapshot() {
+      return { requests: [], approved: 0, rejected: 0, stale: 0, unavailable: false, policy: "manual", empty: true };
+    },
+  },
+  systemEventsRead: async ({ chatId, limit }) =>
+    store("TelegramSystemEvent").filter((row) => Number(row.chat_id) === Number(chatId)).slice(0, limit),
   channels: { list: async (limit = 10) => store("TelegramChannel").slice(0, limit).map((row) => ({ id: Number(row.chat_id ?? row.id), title: row.title, chatId: Number(row.chat_id ?? row.id) })) },
   support: client("TelegramSupportTicket"),
     vault: client("TelegramVaultFile"),
@@ -545,6 +655,48 @@ await dispatch(callbackUpdate("ai:new"));
 check("new conversation starts a fresh thread", store("TelegramAiConversation").some((row) => row.outcome === "started"));
 await dispatch(callbackUpdate("ai:clear"));
 check("clear removed rows for this user only", ownerRows() < beforeReset + 1);
+
+console.log("NEXUS AI PRO: answers come from retrieved database facts");
+store("TelegramGroup").push({ id: "gadda", chat_id: -1005771704485, title: "adda group", chat_type: "supergroup", status: "ACTIVE", moderation_mode: "ENFORCEMENT", dry_run: false, antispam_enabled: true, permissions_ok: true });
+store("TelegramShieldState").push({ id: "sh1", chat_id: -1005771704485, level: "ELEVATED", previous_level: "NORMAL", evidence: "raid pattern observed", since: new Date().toISOString(), expires_at: "", recovery_status: "armed" });
+store("TelegramForwardRoute").push({ id: "r1row", route_id: "r1", name: "adda to channel", source_chat_id: -1005771704485, dest_chat_id: -1003911836508, enabled: true });
+store("TelegramForwardRoute").push({ id: "r2row", route_id: "r2", name: "second rule", source_chat_id: -1005771704485, dest_chat_id: -1003911836508, enabled: false });
+store("TelegramSupportTicket").push({ id: "t1", user_id: OWNER, subject: "vault upload fails", status: "OPEN", priority: "HIGH" });
+store("TelegramSupportTicket").push({ id: "t2", user_id: 777777, subject: "other user private ticket", status: "OPEN", priority: "LOW" });
+
+await dispatch(commandUpdate("/ai আমার সব গ্রুপ দেখাও।", PRIVATE));
+check("community names come from the database", calls.some((call) => String(call.payload?.text ?? "").includes("adda group")));
+
+await dispatch(commandUpdate("/ai amar adda group ar security status dekhao", PRIVATE));
+
+check("shield level retrieved from the stored row", calls.some((call) => String(call.payload?.text ?? "").includes("ELEVATED")));
+
+await dispatch(commandUpdate("/ai আমার কতটি auto forwarding rule আছে?", PRIVATE));
+
+check("rule count is the real count", calls.some((call) => String(call.payload?.text ?? "").includes("forwarding rules: 2")));
+
+await dispatch(commandUpdate("/ai আমার pending support ticket দেখাও", PRIVATE));
+const ticketReply = calls.filter((call) => String(call.payload?.text ?? "").includes("ticket")).map((call) => String(call.payload?.text)).pop() ?? "";
+check("own ticket visible", ticketReply.includes("vault upload fails"));
+check("other user's ticket never shown", !ticketReply.includes("other user private ticket"));
+
+await dispatch(commandUpdate("/ai আমার bot এখন ঠিকমতো কাজ করছে?", PRIVATE));
+check("health answer uses the real build", calls.some((call) => String(call.payload?.text ?? "").includes("0.9.8") || String(call.payload?.text ?? "").includes("registered groups")));
+
+console.log("NEXUS AI PRO: an invented figure is discarded");
+nativeAiAnswer = "You have 999 members and 42 administrators.";
+await dispatch(commandUpdate("/ai amar koyjon member ache", PRIVATE));
+const fabricated = calls.filter((call) => call.method === "sendMessage").map((call) => String(call.payload?.text ?? "")).pop() ?? "";
+
+check("model text with invented numbers rejected", !fabricated.includes("999"));
+check("server facts shown instead", fabricated.includes("From the database"));
+nativeAiAnswer = "আপনার তিনটি গ্রুপ আছে।";
+
+console.log("NEXUS AI PRO: engine buttons run real tools");
+await dispatch(callbackUpdate("ai:tool:communities.list"));
+check("communities tool answered", calls.some((call) => String(call.payload?.text ?? "").includes("COMMUNITY · communities.list")));
+await dispatch(callbackUpdate("ai:tool:not.a.tool"));
+check("unknown capability refused", calls.some((call) => String(call.payload?.text ?? "").includes("not registered")));
 
 console.log("unmatched command is not silently swallowed");
 const unknown = await dispatch(commandUpdate("/definitelynotacommand"));

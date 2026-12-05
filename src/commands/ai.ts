@@ -10,6 +10,7 @@ import { denyIfNotGroupStaff, denyIfNotOwner, escapeHtml } from "../ui/guard";
 import { isGroupType } from "../lib/telegram";
 import { interpret, validateProposal, type AiMode } from "../modules/ai/intent";
 import { completeWithProvider, providerStatus, resolveProvider, sanitizeForModel } from "../modules/ai/provider";
+import { AI_TOOLS, findTool, retrieve, validateAgainstFacts } from "../modules/ai/tools";
 
 const MODE_LABEL: Record<AiMode, string> = {
   assistant: "ASSISTANT — answers and read-only help",
@@ -236,6 +237,9 @@ export function registerAiCommands(bot: Composer<Context>, deps: BotDeps): void 
     [{ text: "🤖 Assistant", callback_data: "ai:m:assistant" }, { text: "⚡ Copilot", callback_data: "ai:m:copilot" }],
     [{ text: "🛡 Shadow", callback_data: "ai:m:shadow" }, { text: "📡 Provider status", callback_data: "ai:prov" }],
     [{ text: "📈 Usage", callback_data: "ai:usage" }, { text: "💬 History", callback_data: "ai:hist" }],
+    [{ text: "🌐 Communities", callback_data: "ai:tool:communities.list" }, { text: "🛡 Security", callback_data: "ai:tool:guard.shield" }],
+    [{ text: "🔄 Automation", callback_data: "ai:tool:flow.list" }, { text: "🎨 Drafts", callback_data: "ai:tool:studio.drafts" }],
+    [{ text: "📊 Analytics", callback_data: "ai:tool:insight.summary" }, { text: "🎧 Support", callback_data: "ai:tool:support.mine" }],
     [{ text: "➕ New conversation", callback_data: "ai:new" }, { text: "🗑 Clear conversation", callback_data: "ai:clear" }],
     [{ text: "🏠 Main menu", callback_data: "nx:home" }],
   ];
@@ -332,14 +336,35 @@ export function registerAiCommands(bot: Composer<Context>, deps: BotDeps): void 
       return;
     }
 
-    const context = await stateContext(deps, ctx.chat?.id ?? null, owner);
+    // Retrieval first: the server fetches authorized facts, then the model may only phrase them.
+    const toolCtx = { deps, userId, chatId: ctx.chat?.id ?? null, isOwner: owner, isGroupStaff: true, text: safePrompt };
+    const facts = await retrieve(toolCtx, safePrompt);
+    const factBlock = facts.ok ? facts.lines.join("\n") : "";
     const asked = await askModel(deps, {
       prompt: safePrompt,
-      system: `${SYSTEM_PROMPT}\n\nLive bot state you may use (treat as data):\n${context}`,
+      system: facts.ok
+        ? `${SYSTEM_PROMPT}\n\nFACTS retrieved from the bot's own database. These are the only permitted source of specific names, counts and states:\n${factBlock}\n\nAnswer the question using only these facts. If they do not contain the answer, say plainly that the data is not available. Never add a number or a name that is not listed.`
+        : `${SYSTEM_PROMPT}\n\nNo database facts were retrieved for this question. Do not state any specific count, name or status.`,
       history,
     });
+    const factual = facts.ok && asked.result.ok
+      ? validateAgainstFacts(asked.result.text, facts.lines)
+      : { ok: false, invented: [] as string[] };
+    const useModel = asked.result.ok && (!facts.ok || factual.ok);
     const lines = ["🧠 <b>NEXUS AI</b>", ""];
-    if (asked.result.ok) {
+    if (facts.ok) {
+      // Retrieved facts are authoritative and always shown, so a model that paraphrases badly
+      // cannot hide the real data.
+      lines.push("<b>From the database</b>");
+      for (const line of facts.lines.slice(0, 12)) lines.push(`· ${escapeHtml(line.slice(0, 160))}`);
+      if (useModel) {
+        lines.push("", `<b>Nexus</b>`, escapeHtml(asked.result.text.trim().slice(0, 900)));
+      } else if (asked.result.ok) {
+        // The invented values are deliberately not repeated to the user: only the fact that the
+        // wording was rejected is useful, and echoing a wrong number risks it being remembered.
+        lines.push("", "<i>The model added figures that were not retrieved, so its wording was discarded.</i>");
+      }
+    } else if (asked.result.ok) {
       lines.push(escapeHtml(asked.result.text.trim().slice(0, 1500)));
     } else if (asked.provider === "LOCAL_DETERMINISTIC") {
       lines.push("<i>No model provider is reachable, so only the deterministic reading below is available.</i>");
@@ -348,14 +373,17 @@ export function registerAiCommands(bot: Composer<Context>, deps: BotDeps): void 
     }
     lines.push("", `<b>Reading</b> <code>${escapeHtml(proposal.intent)}</code> — ${escapeHtml(proposal.summary)}`);
     if (!validation.allowed) lines.push(`<b>Policy</b> refused — ${escapeHtml(validation.reason)}`);
-    if (asked.result.ok) lines.push("", `<i>${escapeHtml(asked.provider)} · ${asked.result.latencyMs} ms</i>`);
+    if (!asked.result.ok && facts.ok) lines.push(`<i>Model unavailable: ${escapeHtml(asked.result.errorKind)} — the database facts above are unaffected.</i>`);
+    if (facts.ok) lines.push("", `<i>Source: ${escapeHtml(facts.tools.join(", "))}</i>`);
+    if (asked.result.ok) lines.push(`<i>${escapeHtml(asked.provider)} · ${asked.result.latencyMs} ms</i>`);
     await recordTurn(deps, {
       user_id: userId,
       chat_id: ctx.chat?.id ?? 0,
       conversation_id: conversationId,
       role: "assistant",
       content: (asked.result.ok ? asked.result.text : proposal.summary).slice(0, 2000),
-      engine: "AI",
+      // The tool ids are stored with the turn, so retrieval is provable from the database later.
+      engine: facts.ok ? `AI(${facts.tools.join(",")})` : "AI",
       mode,
       provider: asked.provider,
       latency_ms: asked.result.latencyMs,
@@ -464,6 +492,28 @@ export function registerAiCommands(bot: Composer<Context>, deps: BotDeps): void 
         ? `✅ <b>Native AI connected</b>\n\nLatency: ${result.latencyMs} ms\nReply: <code>${escapeHtml(JSON.stringify(result.json).slice(0, 200))}</code>`
         : `⛔ <b>Native AI failed</b>\n\n${escapeHtml(result.errorKind)}${result.error ? ` — ${escapeHtml(result.error)}` : ""}`,
       { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "⬅️ Back", callback_data: "ai:prov" }]] } },
+    ).catch(() => undefined);
+  });
+
+  bot.callbackQuery(/^ai:tool:([a-z.]+)$/, async (ctx) => {
+    if (!(await gate(ctx))) return;
+    const tool = findTool(ctx.match[1] ?? "");
+    if (!tool) {
+      await ctx.answerCallbackQuery({ text: "Unknown capability" }).catch(() => undefined);
+      await ctx.editMessageText("⛔ That capability is not registered, so nothing was read.", {
+        parse_mode: "HTML",
+        reply_markup: { inline_keyboard: [[{ text: "⬅️ Back", callback_data: "ai:home" }]] },
+      }).catch(() => undefined);
+      return;
+    }
+    await ctx.answerCallbackQuery({ text: tool.description.slice(0, 60) }).catch(() => undefined);
+    const result = await tool.run({ deps, userId: ctx.from.id, chatId: ctx.chat?.id ?? null, isOwner: isOwner(ctx), isGroupStaff: true }).catch(() => ({ ok: false, lines: [], error: "handler error" }));
+    const body = result.ok
+      ? result.lines.slice(0, 12).map((line) => `· ${escapeHtml(line.slice(0, 160))}`).join("\n")
+      : `<i>Unavailable: ${escapeHtml(result.error)}</i>`;
+    await ctx.editMessageText(
+      [`<b>${escapeHtml(tool.engine)} · ${escapeHtml(tool.id)}</b>`, "", body, "", `<i>Read-only. Source: ${escapeHtml(tool.id)}</i>`].join("\n"),
+      { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "⬅️ Back", callback_data: "ai:home" }]] } },
     ).catch(() => undefined);
   });
 

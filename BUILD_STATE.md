@@ -215,3 +215,42 @@ A bounded state summary (community titles and chat ids) is appended to the syste
 live model still answered with "use /groups" instead of naming the communities. The injection is
 implemented and tested; its effect on answer quality is NOT yet demonstrated, so it is recorded as
 PARTIAL rather than complete.
+
+## 0.9.9 (2026-12-05) — NEXUS AI PRO: database-aware answers
+
+Hash e6efaf2221d39541, 435,493 bytes, manifest bcecaaca2d961ae9, 1532 tests / 39 suites, typecheck
+clean, deployed.
+
+### P0 root cause
+The previous fix injected a community summary into the system prompt. That is unreliable by
+construction: a language model may ignore prompt text, and there was no way to prove from storage
+whether it had used it. Increasing the prompt was the wrong lever.
+
+### New pipeline (retrieval first, model second)
+`src/modules/ai/tools.ts` holds a typed registry of 17 read-only capabilities across ten engines
+(communities list/detail/permissions, guard shield/incidents, relay rules/history, gate requests,
+flow list/history, studio drafts, vault files, insight summary, support mine, account, system health).
+Each declares engine, permission, scope, risk, readOnly, confirmation and a handler bound to the real
+repository. Routing is deterministic keyword matching over English, Bengali, Banglish and Arabic, so
+prompt injection cannot suppress or redirect retrieval.
+
+The answer is composed from the retrieved fact block. The model may only phrase it. Every number in a
+model answer must exist in the facts; otherwise the wording is discarded and the server's facts are
+shown alone, with no echo of the invented figure. Facts are always rendered, so a paraphrasing model
+cannot hide the real data.
+
+### Live evidence (production, after deploy)
+- "আমার কতটি auto forwarding rule আছে?" → engine `AI(relay.rules)`, answer states one rule, the real
+  stored count.
+- "amar adda group ar security status dekhao" → engine `AI(communities.list,guard.shield)`, answer
+  names adda group, its real id -1005771704485 and the stored shield level NORMAL.
+- The tool ids are stored in the turn's engine field, so retrieval is provable from the database, not
+  inferred from the reply text.
+
+### Also in this build
+- support.mine is strictly self-scoped: another user's ticket is never part of an AI answer, even for
+  an owner. The owner queue stays in /tickets.
+- Six engine buttons in /ai run real tools (communities, security, automation, drafts, analytics,
+  support); an unregistered capability is refused by id.
+- The harness gained faithful repository doubles (groups, forward routes, forward events, shield,
+  gate, system events, build, counters), because inert stubs made retrieval look empty.

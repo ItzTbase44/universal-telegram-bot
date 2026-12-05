@@ -248,3 +248,18 @@ export async function completeWithProvider(request: CompletionRequest): Promise<
     if (timer) clearTimeout(timer);
   }
 }
+
+
+/**
+ * Prepares user text for a model call. Credentials, invite links, phone numbers and bot tokens are
+ * removed rather than masked, because a model cannot unlearn what it was shown.
+ */
+export function sanitizeForModel(text: string): string {
+  return (text ?? "")
+    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "[key]")
+    .replace(/\b\d{8,10}:[A-Za-z0-9_-]{30,}\b/g, "[bot-token]")
+    .replace(/https?:\/\/t\.me\/[^\s]+/gi, "[invite]")
+    .replace(/\+?\d{9,15}\b/g, "[phone]")
+    .replace(/Bearer\s+[A-Za-z0-9._-]{8,}/gi, "Bearer [token]")
+    .slice(0, 1500);
+}

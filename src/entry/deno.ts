@@ -172,6 +172,53 @@ function bindRequestEntities(request: Request): void {
   deps.flow = entities.TelegramFlowWorkflow as unknown as FlowClient;
   deps.flowRuns = entities.TelegramFlowRun as unknown as FlowClient;
   deps.flowDrafts = entities.TelegramFlowDraft as unknown as FlowClient;
+  deps.aiConversations = entities.TelegramAiConversation as unknown as BotDeps["aiConversations"];
+
+  // Base44 Native AI. The client is rebuilt from this request so the platform keeps its own
+  // authentication; no external key is involved and no endpoint is hand-rolled.
+  deps.nativeAi = async ({ prompt, schema, system, timeoutMs = 20000 }) => {
+    const started = Date.now();
+    try {
+      const serviceRole = createClientFromRequest(request).asServiceRole as unknown as {
+        integrations?: { Core?: { InvokeLLM?: (args: Record<string, unknown>) => Promise<unknown> } };
+      };
+      const core = serviceRole?.integrations?.Core;
+      if (typeof core?.InvokeLLM !== "function") {
+        return { ok: false, text: "", json: null, latencyMs: Date.now() - started, error: "InvokeLLM is not exposed on asServiceRole", errorKind: "unsupported" as const };
+      }
+      const args: Record<string, unknown> = { prompt: system ? `${system}\n\n${prompt}` : prompt };
+      if (schema) args.response_json_schema = schema;
+      const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("native_ai_timeout")), Math.min(Math.max(timeoutMs, 1000), 30000)));
+      const raw = await Promise.race([core.InvokeLLM(args), timeout]);
+      const latencyMs = Date.now() - started;
+      let parsed: unknown = raw;
+      let text = typeof raw === "string" ? raw : "";
+      if (typeof raw === "string") {
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          parsed = null;
+        }
+      } else if (raw && typeof raw === "object") {
+        text = JSON.stringify(raw);
+      }
+      const plain = typeof parsed === "object" && parsed !== null && typeof (parsed as { text?: unknown }).text === "string"
+        ? String((parsed as { text: string }).text)
+        : text;
+      return { ok: true, text: plain, json: parsed, latencyMs, error: "", errorKind: "none" as const };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const kind = /timeout/i.test(message)
+        ? "timeout" as const
+        : /auth|unauthor|401|403/i.test(message)
+          ? "auth" as const
+          : /network|fetch|connect/i.test(message)
+            ? "network" as const
+            : "provider_error" as const;
+      log.warn("native ai call failed", { error: message.slice(0, 200), kind });
+      return { ok: false, text: "", json: null, latencyMs: Date.now() - started, error: message.slice(0, 300), errorKind: kind };
+    }
+  };
   deps.analytics = {
     groups: entities.TelegramGroup as unknown as RowClient,
     channels: entities.TelegramChannel as unknown as RowClient,

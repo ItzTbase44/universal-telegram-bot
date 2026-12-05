@@ -117,6 +117,47 @@ export interface SystemEventRecord {
 
 export type SystemEventSink = (entry: SystemEventRecord) => Promise<void>;
 
+export interface NativeAiResult {
+  ok: boolean;
+  text: string;
+  json: unknown;
+  latencyMs: number;
+  error: string;
+  errorKind: "none" | "auth" | "timeout" | "network" | "provider_error" | "unsupported";
+}
+
+export interface NativeAiInvoker {
+  (args: { prompt: string; schema?: Record<string, unknown>; system?: string; timeoutMs?: number }): Promise<NativeAiResult>;
+}
+
+export interface AiConversationClient {
+  filter(query: Record<string, unknown>, options?: { limit?: number; sort?: string }): Promise<{ items?: Array<Record<string, unknown>> }>;
+  create(data: Record<string, unknown>): Promise<Record<string, unknown>>;
+  delete(id: string): Promise<unknown>;
+  count?(query: Record<string, unknown>): Promise<number>;
+}
+
+export interface NativeAiResult {
+  ok: boolean;
+  text: string;
+  json: unknown;
+  latencyMs: number;
+  error: string;
+  errorKind: "none" | "auth" | "timeout" | "network" | "provider_error" | "unsupported";
+}
+
+/** Base44 Native AI. The entry rebinds this per request so the SDK keeps its request auth. */
+export interface NativeAiInvoker {
+  (args: { prompt: string; schema?: Record<string, unknown>; system?: string; timeoutMs?: number }): Promise<NativeAiResult>;
+}
+
+export interface AiConversationClient {
+  filter(query: Record<string, unknown>, options?: { limit?: number; sort?: string }): Promise<{ items?: Array<Record<string, unknown>> }>;
+  create(data: Record<string, unknown>): Promise<Record<string, unknown>>;
+  delete(id: string): Promise<unknown>;
+  count?(query: Record<string, unknown>): Promise<number>;
+}
+
 export interface BotDeps {
   config: AppConfig;
   audit: AuditSink;
@@ -124,6 +165,10 @@ export interface BotDeps {
   build: BuildInfo;
   /** Group configuration store. Rebound per request by the webhook entry. */
   groups: GroupRepository;
+  /** Base44 Native AI, rebound per request. Absent only outside the webhook entry. */
+  nativeAi?: NativeAiInvoker;
+  /** Durable AI conversation store. */
+  aiConversations?: AiConversationClient;
   /** Read access to the audit trail for the Activity Logs screen. */
   auditLog: AuditRepository;
   /** Event-sourced warning store. Rebound per request by the webhook entry. */

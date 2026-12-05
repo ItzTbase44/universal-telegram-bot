@@ -183,3 +183,35 @@ count does not exist yet, and inventing one would be fabrication. The honest sum
 twelve engines have implementation, unit and integration evidence, eight have live evidence, and
 four capabilities remain gated on owner action (studio publish, relay r1, gate approval, vault
 retrieval) plus AI provider credentials.
+
+## 0.9.8 (2026-12-05) — BASE44 NATIVE AI
+
+Hash 11585f7ed5ce48be, 419,665 bytes, manifest 2703f89ba37f6e5e, 1522 tests / 39 suites, typecheck
+clean, deployed.
+
+### Genuine provider acceptance (not mocked)
+Private probe function `aiProbe` (gated by the existing webhook secret header, no public AI
+endpoint) called `asServiceRole.integrations.Core.InvokeLLM` with `response_json_schema`:
+`{"status":"connected","greeting_bn":"নমস্কার, আপনাকে কীভাবে সাহায্য করতে পারি?"}` in 999 ms,
+schema_valid true. No external API key exists in this environment and none was needed. The SDK is
+imported as `npm:@base44/sdk@0.8.63`, the same specifier the bundle already uses.
+
+### Production path
+`/ai <text>` now answers through Base44 Native AI inside the deployed webhook. Live evidence: a
+Bengali request produced a stored assistant turn with provider BASE44_NATIVE and latency ~1000 ms.
+Provider order is BASE44_NATIVE, then an external key if one is ever configured, then
+LOCAL_DETERMINISTIC. The four external adapters are preserved and untouched.
+
+### What the model may and may not do
+Every reply stores a user turn and an assistant turn in TelegramAiConversation (user_id, chat_id,
+conversation_id, role, provider, latency, outcome). Copilot mode asks for a strict JSON proposal and
+the server validates the proposed action against AI_ACTIONS, a fixed allowlist of fourteen real
+engine commands. An unknown action is rejected; the model never authorizes itself and never
+executes. Input is sanitized (keys, bot tokens, invite links, phone numbers) before it leaves the
+process. Prompt injection is tested and changes nothing.
+
+### Honest gap
+A bounded state summary (community titles and chat ids) is appended to the system prompt, but the
+live model still answered with "use /groups" instead of naming the communities. The injection is
+implemented and tested; its effect on answer quality is NOT yet demonstrated, so it is recorded as
+PARTIAL rather than complete.

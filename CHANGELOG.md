@@ -1,3 +1,20 @@
+## 0.9.5
+
+- T-029 REPAIRED. Root cause of the earlier failure was three separate fixture defects, not the
+  media code: the harness gave the permanent owner a STANDARD_USER role so Studio's gate refused
+  capture, it generated uppercase entity ids that no [a-z0-9]+ callback regex can match, and its
+  journal stub returned `result` where the real contract returns `value`. A fourth real defect was
+  found by the same test: the media draft message emitted an `st:go:` button that no handler owns.
+  Media posts now cover photo, video, document, audio and animation through sendPhoto/sendVideo/
+  sendDocument/sendAudio/sendAnimation with the caption carried through, drafts store only the
+  Telegram file_id, the largest photo size is kept, and the post is marked PUBLISHED with its
+  message id only after a successful send.
+- Studio authorization now treats a permanent Super Owner as authorized even when their stored role
+  row is missing or stale, so protected ownership never depends on a database read succeeding.
+- NEW regression guard: the production-entry suite sweeps every callback_data emitted by any
+  reply_markup during the run and requires each one to be handled without an error. 51 callbacks
+  checked, 0 dead.
+
 ## 0.8.3
 
 - Production-entry integration test (tests/production-entry.test.mjs): builds the real bot through

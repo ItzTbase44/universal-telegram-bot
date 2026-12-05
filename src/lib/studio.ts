@@ -16,6 +16,8 @@ export interface StudioPost {
   error: string;
   publishedAt: string;
   createdAt: string;
+  mediaKind: string;
+  fileId: string;
 }
 
 export interface StudioClient {
@@ -43,13 +45,15 @@ export function mapPost(record: Record<string, unknown>): StudioPost {
     error: String(record.error ?? ""),
     publishedAt: String(record.published_at ?? ""),
     createdAt: String(record.created_date ?? ""),
+    mediaKind: String(record.media_kind ?? "text"),
+    fileId: String(record.file_id ?? ""),
   };
 }
 
 export class StudioRepository {
   constructor(private readonly client: StudioClient) {}
 
-  async createDraft(input: { actorId: number; body: string; destChatId: number; title?: string }): Promise<StudioPost | null> {
+  async createDraft(input: { actorId: number; body: string; destChatId: number; title?: string; mediaKind?: string; fileId?: string }): Promise<StudioPost | null> {
     try {
       const row = await this.client.create({
         actor_id: input.actorId,
@@ -57,7 +61,8 @@ export class StudioRepository {
         dest_chat_id: input.destChatId,
         title: (input.title ?? "").slice(0, 120),
         status: "DRAFT",
-        media_kind: "text",
+        media_kind: input.mediaKind ?? "text",
+        file_id: (input.fileId ?? "").slice(0, 200),
       });
       return mapPost(row);
     } catch {

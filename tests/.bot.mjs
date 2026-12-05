@@ -5839,7 +5839,9 @@ function mapPost(record2) {
     telegramMessageId: Number(record2.telegram_message_id ?? 0),
     error: String(record2.error ?? ""),
     publishedAt: String(record2.published_at ?? ""),
-    createdAt: String(record2.created_date ?? "")
+    createdAt: String(record2.created_date ?? ""),
+    mediaKind: String(record2.media_kind ?? "text"),
+    fileId: String(record2.file_id ?? "")
   };
 }
 var StudioRepository = class {
@@ -5854,7 +5856,8 @@ var StudioRepository = class {
         dest_chat_id: input.destChatId,
         title: (input.title ?? "").slice(0, 120),
         status: "DRAFT",
-        media_kind: "text"
+        media_kind: input.mediaKind ?? "text",
+        file_id: (input.fileId ?? "").slice(0, 200)
       });
       return mapPost(row);
     } catch {
@@ -5916,6 +5919,7 @@ function registerStudioCommands(bot, deps) {
     return client ? new StudioRepository(client) : null;
   };
   async function allowed(deps2, userId) {
+    if (deps2.config.ownerIds.includes(userId)) return true;
     const profile = await deps2.users.get(userId);
     const role = parsePlatformRole(profile?.role);
     return can(role, "studio.publish");
@@ -5968,6 +5972,63 @@ function registerStudioCommands(bot, deps) {
         "<i>Send /cancel to stop. Nothing is published until you confirm.</i>"
       ].join("\n"),
       { parse_mode: "HTML" }
+    ).catch(() => void 0);
+  });
+  bot.on(["message:photo", "message:video", "message:document", "message:audio", "message:animation"], async (ctx, next) => {
+    const userId = ctx.from?.id;
+    if (!userId || ctx.chat?.type !== "private") return next();
+    const profile = await deps.users.get(userId);
+    if (profile?.state !== STUDIO_STATE) return next();
+    if (!await allowed(deps, userId)) return next();
+    const message = ctx.message;
+    const kind = message.photo ? "photo" : message.video ? "video" : message.document ? "document" : message.audio ? "audio" : message.animation ? "animation" : null;
+    if (!kind) return next();
+    const fileId = kind === "photo" ? message.photo.at(-1)?.file_id ?? "" : message[kind]?.file_id ?? "";
+    if (fileId === "") return next();
+    const channels = await deps.channels.list(10).catch(() => []);
+    const dest = channels[0];
+    if (!dest) {
+      await deps.users.clearState(userId);
+      await ctx.reply("\u{1F3AC} No registered channel to publish into.");
+      return;
+    }
+    const store = deps.studio ? new StudioRepository(deps.studio) : null;
+    const created = store ? await store.createDraft({
+      actorId: userId,
+      body: (message.caption ?? "").slice(0, 4096),
+      destChatId: Number(dest.id),
+      title: kind,
+      mediaKind: kind,
+      fileId
+    }) : null;
+    await deps.users.clearState(userId);
+    if (!created) {
+      await ctx.reply("\u{1F3AC} Could not save that draft. Nothing was published.");
+      return;
+    }
+    const verified = await store.get(created.id);
+    if (!verified) {
+      await ctx.reply("\u{1F3AC} Draft saved but not readable back. Check /studio before publishing.");
+      return;
+    }
+    await ctx.reply(
+      [
+        `\u{1F3AC} <b>${kind} draft saved</b>`,
+        "",
+        `Caption: ${escapeHtml(verified.body.trim().slice(0, 200) || "(none)")}`,
+        `Destination: <code>${verified.destChatId}</code>`,
+        "",
+        "<i>Nothing is published until you confirm.</i>"
+      ].join("\n"),
+      {
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "\u{1F441} Preview & publish", callback_data: `st:p:${verified.id}` }],
+            [{ text: "\u2716\uFE0F Discard", callback_data: `st:d:${verified.id}` }]
+          ]
+        }
+      }
     ).catch(() => void 0);
   });
   bot.on("message:text", async (ctx, next) => {
@@ -6043,7 +6104,9 @@ function registerStudioCommands(bot, deps) {
         idempotencyKey: `studio:${post.id}`
       },
       async () => {
-        const sent = await ctx.api.sendMessage(post.destChatId, post.body);
+        const kind = post.mediaKind ?? "text";
+        const caption = post.body.trim().slice(0, 1024);
+        const sent = kind === "photo" && post.fileId ? await ctx.api.sendPhoto(post.destChatId, post.fileId, { caption }) : kind === "video" && post.fileId ? await ctx.api.sendVideo(post.destChatId, post.fileId, { caption }) : kind === "document" && post.fileId ? await ctx.api.sendDocument(post.destChatId, post.fileId, { caption }) : kind === "audio" && post.fileId ? await ctx.api.sendAudio(post.destChatId, post.fileId, { caption }) : kind === "animation" && post.fileId ? await ctx.api.sendAnimation(post.destChatId, post.fileId, { caption }) : await ctx.api.sendMessage(post.destChatId, post.body);
         return { messageId: sent.message_id };
       }
     );

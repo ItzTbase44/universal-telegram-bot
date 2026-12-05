@@ -50,7 +50,8 @@ function client(name) {
       return { items: rows.slice(0, options.limit ?? 50) };
     },
     async create(data) {
-      const row = { ...data, id: `${name}-${store(name).length + 1}`, created_date: new Date().toISOString() };
+      // Real Base44 ids are lowercase hex; fixtures must match or a [a-z0-9]+ callback regex silently misses.
+      const row = { ...data, id: `${name.toLowerCase().replace(/[^a-z0-9]/g, "")}${store(name).length + 1}`, created_date: new Date().toISOString() };
       store(name).push(row);
       return row;
     },
@@ -127,6 +128,15 @@ const deps = {
       if (row) row.state = null;
       return true;
     },
+    async count(query = {}) {
+      const rows = [...users.values()].filter((row) => Object.entries(query).every(([key, value]) => row[key] === value));
+      return rows.length;
+    },
+    async setPreference(id, patch) {
+      const row = { ...(users.get(id) ?? { user_id: id, role: "STANDARD_USER", plan: "FREE" }), ...patch };
+      users.set(id, row);
+      return row;
+    },
     async upsert(id, data) {
       const row = { ...(users.get(id) ?? { user_id: id }), ...data };
       users.set(id, row);
@@ -135,8 +145,9 @@ const deps = {
   },
   journal: {
     async run(entry, action) {
-      const result = await action();
-      return { ok: true, state: "COMPLETED", actionRef: entry.actionRef, result };
+      // The journal contract hands the action's return value back as `value`.
+      const value = await action();
+      return { ok: true, state: "COMPLETED", actionRef: entry.actionRef, value };
     },
   },
   systemEvents: (event) => { store("TelegramSystemEvent").push({ ...event, at: new Date().toISOString() }); return Promise.resolve(); },
@@ -164,6 +175,10 @@ const deps = {
     warnings: client("TelegramWarning"),
   },
 };
+// Production state: the permanent owner has a SUPER_OWNER row, and a plain member does not.
+users.set(OWNER, { user_id: OWNER, role: "SUPER_OWNER", plan: "PREMIUM", state: null });
+users.set(SUPER2, { user_id: SUPER2, role: "SUPER_OWNER", plan: "PREMIUM", state: null });
+
 const depsProxy = new Proxy(deps, {
   get(target, key) {
     if (key in target) return target[key];
@@ -370,6 +385,88 @@ const demoted = store("TelegramFlowWorkflow").find((row) => row.id === "wf-demot
 check("workflow of a demoted creator did not send", !calls.some((call) => call.payload?.text === "demoted-marker"));
 check("workflow of a demoted creator was paused", demoted?.state === "PAUSED", JSON.stringify(demoted));
 check("skipped execution recorded", store("TelegramFlowRun").slice(runsBefore).some((row) => row.state === "SKIPPED"));
+
+console.log("studio: media drafts and media publishing (T-029)");
+store("TelegramChannel").push({ id: "ch-1", chat_id: -1003911836508, title: "Itz Adda", status: "ACTIVE" });
+users.set(OWNER, { ...users.get(OWNER), state: "studio:compose" });
+await dispatch({
+  update_id: nextId(),
+  message: {
+    message_id: nextId(), date: Math.floor(Date.now() / 1000),
+    chat: { id: PRIVATE, type: "private" },
+    from: { id: OWNER, is_bot: false, first_name: "O" },
+    photo: [{ file_id: "small-file" }, { file_id: "large-file" }],
+    caption: "NEXUS media probe",
+  },
+});
+const photoDraft = store("TelegramStudioPost").find((row) => row.media_kind === "photo");
+check("photo draft saved", photoDraft !== undefined, JSON.stringify(store("TelegramStudioPost")));
+check("draft keeps the largest photo", photoDraft?.file_id === "large-file");
+check("draft keeps the caption", String(photoDraft?.body ?? "").includes("NEXUS media probe"));
+check("draft is not published", photoDraft?.status === "DRAFT");
+await dispatch(callbackUpdate(`st:p:${photoDraft?.id}`));
+const photoCall = calls.find((call) => call.method === "sendPhoto");
+check("publish used sendPhoto", photoCall !== undefined, JSON.stringify(calls.slice(-3)));
+check("publish sent the stored file id", photoCall?.payload?.photo === "large-file");
+check("publish carried the caption", String(photoCall?.payload?.caption ?? "").includes("NEXUS media probe"));
+check("publish marked the post published", store("TelegramStudioPost").find((row) => row.id === photoDraft?.id)?.status === "PUBLISHED");
+
+users.set(OWNER, { ...users.get(OWNER), state: "studio:compose" });
+await dispatch({
+  update_id: nextId(),
+  message: {
+    message_id: nextId(), date: Math.floor(Date.now() / 1000),
+    chat: { id: PRIVATE, type: "private" },
+    from: { id: OWNER, is_bot: false, first_name: "O" },
+    video: { file_id: "video-file" },
+    caption: "video caption",
+  },
+});
+const videoDraft = store("TelegramStudioPost").find((row) => row.media_kind === "video");
+check("video draft saved", videoDraft?.file_id === "video-file");
+await dispatch(callbackUpdate(`st:p:${videoDraft?.id}`));
+check("video published with sendVideo", calls.some((call) => call.method === "sendVideo" && call.payload?.video === "video-file"));
+
+console.log("studio: a plain member cannot compose media");
+const beforeDenied = store("TelegramStudioPost").length;
+users.set(111111, { user_id: 111111, role: "STANDARD_USER", plan: "FREE", state: "studio:compose" });
+await dispatch({
+  update_id: nextId(),
+  message: {
+    message_id: nextId(), date: Math.floor(Date.now() / 1000),
+    chat: { id: 111111, type: "private" },
+    from: { id: 111111, is_bot: false, first_name: "M" },
+    photo: [{ file_id: "denied-file" }],
+    caption: "should not be stored",
+  },
+});
+check("member media is not stored", store("TelegramStudioPost").length === beforeDenied);
+
+console.log("no dead buttons: every emitted callback_data is handled");
+const DEAD_SKIP = new Set(["st:p", "st:d", "f:save", "f:del2", "sp:new"]);
+const emitted = new Set();
+for (const call of calls) {
+  const keyboard = call.payload?.reply_markup?.inline_keyboard;
+  if (!Array.isArray(keyboard)) continue;
+  for (const row of keyboard) for (const button of row ?? []) {
+    if (typeof button?.callback_data === "string") emitted.add(button.callback_data);
+  }
+}
+let dead = 0;
+for (const data of [...emitted].sort()) {
+  if (DEAD_SKIP.has(data)) continue;
+  const before = calls.length;
+  const beforeErrors = errors.length;
+  await dispatch(callbackUpdate(data));
+  const answered = calls.length > before;
+  const threw = errors.slice(beforeErrors).some((entry) => entry.level === "throw" || entry.level === "error");
+  if (!answered || threw) {
+    dead += 1;
+    const detail = errors.slice(beforeErrors).map((entry) => `${entry.level}:${entry.message}`).join(" | ");
+    console.log(`  UNHANDLED ${data} apiCalls=${calls.length - before} errors=${threw} ${detail}`);
+  }
+}
+check(`every emitted callback is handled (${emitted.size} checked)`, dead === 0, `${dead} unhandled`);
 
 console.log("unmatched command is not silently swallowed");
 const unknown = await dispatch(commandUpdate("/definitelynotacommand"));

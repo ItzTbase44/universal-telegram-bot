@@ -29,13 +29,27 @@ function preview(post: StudioPost, destTitle: string): string {
   ].join("\n");
 }
 
+/** Every supported post medium maps to its own Bot API method. */
+const MEDIA_SENDERS = {
+  photo: "sendPhoto",
+  video: "sendVideo",
+  document: "sendDocument",
+  audio: "sendAudio",
+  animation: "sendAnimation",
+} as const;
+
+type MediaKind = keyof typeof MEDIA_SENDERS;
+
 export function registerStudioCommands(bot: Composer<Context>, deps: BotDeps): void {
   const studio = (): StudioRepository | null => {
     const client = deps.studio;
     return client ? new StudioRepository(client) : null;
   };
 
+  // A permanent Super Owner keeps full access even if their stored role row is missing or stale:
+  // protected ownership must not depend on a database read succeeding.
   async function allowed(deps: BotDeps, userId: number): Promise<boolean> {
+    if (deps.config.ownerIds.includes(userId)) return true;
     const profile = await deps.users.get(userId);
     const role = parsePlatformRole(profile?.role);
     return can(role, "studio.publish");
@@ -96,6 +110,81 @@ export function registerStudioCommands(bot: Composer<Context>, deps: BotDeps): v
   });
 
   // The draft capture runs only for a user in the studio compose state.
+  // A post may be a photo, video, document, audio clip or animation. Only the Telegram file
+  // reference is stored, never the bytes, so nothing large lands in the database.
+  bot.on(["message:photo", "message:video", "message:document", "message:audio", "message:animation"], async (ctx, next) => {
+    const userId = ctx.from?.id;
+    if (!userId || ctx.chat?.type !== "private") return next();
+    const profile = await deps.users.get(userId);
+    if (profile?.state !== STUDIO_STATE) return next();
+    if (!(await allowed(deps, userId))) return next();
+    const message = ctx.message as unknown as {
+      photo?: Array<{ file_id: string }>;
+      video?: { file_id: string };
+      document?: { file_id: string };
+      audio?: { file_id: string };
+      animation?: { file_id: string };
+      caption?: string;
+    };
+    const kind: MediaKind | null = message.photo ? "photo"
+      : message.video ? "video"
+        : message.document ? "document"
+          : message.audio ? "audio"
+            : message.animation ? "animation" : null;
+    if (!kind) return next();
+    const fileId = kind === "photo"
+      ? message.photo!.at(-1)?.file_id ?? ""
+      : (message as unknown as Record<string, { file_id: string } | undefined>)[kind]?.file_id ?? "";
+    if (fileId === "") return next();
+    const channels = await deps.channels.list(10).catch(() => []);
+    const dest = channels[0];
+    if (!dest) {
+      await deps.users.clearState(userId);
+      await ctx.reply("🎬 No registered channel to publish into.");
+      return;
+    }
+    const store = deps.studio ? new StudioRepository(deps.studio) : null;
+    const created = store
+      ? await store.createDraft({
+        actorId: userId,
+        body: (message.caption ?? "").slice(0, 4096),
+        destChatId: Number(dest.id),
+        title: kind,
+        mediaKind: kind,
+        fileId,
+      })
+      : null;
+    await deps.users.clearState(userId);
+    if (!created) {
+      await ctx.reply("🎬 Could not save that draft. Nothing was published.");
+      return;
+    }
+    const verified = await store!.get(created.id);
+    if (!verified) {
+      await ctx.reply("🎬 Draft saved but not readable back. Check /studio before publishing.");
+      return;
+    }
+    await ctx.reply(
+      [
+        `🎬 <b>${kind} draft saved</b>`,
+        "",
+        `Caption: ${escapeHtml(verified.body.trim().slice(0, 200) || "(none)")}`,
+        `Destination: <code>${verified.destChatId}</code>`,
+        "",
+        "<i>Nothing is published until you confirm.</i>",
+      ].join("\n"),
+      {
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "👁 Preview & publish", callback_data: `st:p:${verified.id}` }],
+            [{ text: "✖️ Discard", callback_data: `st:d:${verified.id}` }],
+          ],
+        },
+      },
+    ).catch(() => undefined);
+  });
+
   bot.on("message:text", async (ctx, next) => {
     const userId = ctx.from?.id;
     if (!userId || ctx.chat?.type !== "private") return next();
@@ -174,7 +263,19 @@ export function registerStudioCommands(bot: Composer<Context>, deps: BotDeps): v
         idempotencyKey: `studio:${post.id}`,
       },
       async () => {
-        const sent = await ctx.api.sendMessage(post.destChatId, post.body);
+        const kind = (post.mediaKind ?? "text") as MediaKind | "text";
+        const caption = post.body.trim().slice(0, 1024);
+        const sent = kind === "photo" && post.fileId
+          ? await ctx.api.sendPhoto(post.destChatId, post.fileId, { caption })
+          : kind === "video" && post.fileId
+            ? await ctx.api.sendVideo(post.destChatId, post.fileId, { caption })
+            : kind === "document" && post.fileId
+              ? await ctx.api.sendDocument(post.destChatId, post.fileId, { caption })
+              : kind === "audio" && post.fileId
+                ? await ctx.api.sendAudio(post.destChatId, post.fileId, { caption })
+                : kind === "animation" && post.fileId
+                  ? await ctx.api.sendAnimation(post.destChatId, post.fileId, { caption })
+                  : await ctx.api.sendMessage(post.destChatId, post.body);
         return { messageId: sent.message_id };
       },
     );

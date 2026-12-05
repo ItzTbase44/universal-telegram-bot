@@ -15,7 +15,9 @@ function mapPost(record) {
     telegramMessageId: Number(record.telegram_message_id ?? 0),
     error: String(record.error ?? ""),
     publishedAt: String(record.published_at ?? ""),
-    createdAt: String(record.created_date ?? "")
+    createdAt: String(record.created_date ?? ""),
+    mediaKind: String(record.media_kind ?? "text"),
+    fileId: String(record.file_id ?? "")
   };
 }
 var StudioRepository = class {
@@ -30,7 +32,8 @@ var StudioRepository = class {
         dest_chat_id: input.destChatId,
         title: (input.title ?? "").slice(0, 120),
         status: "DRAFT",
-        media_kind: "text"
+        media_kind: input.mediaKind ?? "text",
+        file_id: (input.fileId ?? "").slice(0, 200)
       });
       return mapPost(row);
     } catch {

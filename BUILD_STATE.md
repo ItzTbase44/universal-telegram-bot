@@ -140,3 +140,46 @@ refusal to guess an undocumented Base44 endpoint. With no key present the AI eng
 that only the deterministic interpreter is active and prints the exact setup requirement
 (one provider key such as OPENAI_API_KEY plus optional AI_MODEL).
 STUDIO media was attempted and reverted: its integration assertion failed, so it is not shipped.
+
+## 0.9.5 (2026-12-05)
+
+Hash 78d08750f8ee4a2c, bundle 405,524 bytes, manifest 0a12bcf2c9c7f142, 1503 tests / 39 suites,
+typecheck clean, deployed and probed live (/studio, stale media id handled, /ping).
+
+### T-029 root cause (four defects, three of them in the test fixture)
+1. Harness gave the permanent owner role STANDARD_USER, so Studio's gate refused capture and the
+   handler returned silently. Production owners carry SUPER_OWNER, so the code was not at fault,
+   but Studio's gate now also accepts a permanent Super Owner directly, so a stale role row cannot
+   lock a protected root out.
+2. Harness generated uppercase entity ids; every studio callback regex is [a-z0-9]+ so the publish
+   button was unreachable in the fixture only. Fixtures now emit lowercase ids like production.
+3. Harness journal stub returned `result`; the real contract returns `value`, so the publish handler
+   threw before writing status.
+4. REAL defect: the new media draft message emitted an `st:go:` button that no handler owns.
+   Replaced with the existing `st:p:` and `st:d:` callbacks.
+
+### New permanent guard
+The production-entry suite collects every callback_data emitted by any reply_markup during the run
+and dispatches each one, requiring a handler response and no error. 51 callbacks checked, 0 dead.
+This is the mechanical answer to "no dead buttons".
+
+### Acceptance matrix (state per engine, evidence-based)
+| Engine | Impl | Unit | Integration | Live | Blocked on |
+| AI | yes | yes | yes | interpreter only | provider credential |
+| GUARD | yes | yes | yes | shield transitions | punitive live test (needs consent) |
+| COMMUNITY | yes | yes | yes | /communities routed | clone/topics live test |
+| RELAY | yes | yes | yes | callbacks | r1 human message |
+| GATE | yes | yes | yes | join-request path | approval live test |
+| FLOW | yes | yes | yes | templates/clone/edit/enable/stop | none internal |
+| STUDIO | yes | yes | yes (media + text) | text live, media needs a real photo | owner photo + publish confirm |
+| VAULT | yes | yes | yes | /vault | real file retrieval |
+| INSIGHT | yes | yes | yes | /insight observation | none internal |
+| SUPPORT | yes | yes | yes | priority/assign/search | none internal |
+| COMMAND | yes | yes | yes | /owners /roles | none internal |
+| CORE | yes | yes | yes | /start /help /id /ping | none internal |
+
+No aggregate percentage is asserted here: a per-requirement enumeration with a machine-checked
+count does not exist yet, and inventing one would be fabrication. The honest summary is that all
+twelve engines have implementation, unit and integration evidence, eight have live evidence, and
+four capabilities remain gated on owner action (studio publish, relay r1, gate approval, vault
+retrieval) plus AI provider credentials.

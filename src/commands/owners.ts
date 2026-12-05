@@ -20,6 +20,81 @@ function targetOf(text: string): number | null {
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
+
+/** Entitlement writes are consequential platform changes, so they go through the journal. */
+async function writeEntitlement(
+  deps: BotDeps,
+  ctx: Context,
+  target: number,
+  plan: "LIFETIME_PREMIUM" | "FREE",
+  kind: "grant" | "revoke",
+): Promise<{ ok: boolean; refused: boolean }> {
+  let outcome: { ok: boolean; state?: string; error?: string };
+  try {
+    outcome = await deps.journal.run(
+    {
+      actionRef: newActionRef("p"),
+      updateId: Number(ctx.update.update_id ?? 0),
+      actorId: ctx.from!.id,
+      // The journal row needs a real chat: a null chat id fails entity validation and the
+      // intent would never be persisted.
+      chatId: ctx.chat?.id ?? ctx.from!.id,
+      engine: "core",
+      actionType: kind === "grant" ? "entitlement.grant" : "entitlement.revoke",
+      args: { target, plan },
+      risk: "material",
+      authStatus: "super_owner",
+      idempotencyKey: `entitlement:${kind}:${target}:${plan}`,
+    },
+      () => deps.users.setPlan(target, plan),
+    );
+  } catch (error) {
+    // Surface the real reason instead of a silent no-op.
+    await deps.systemEvents({
+      kind: "system",
+      actorId: ctx.from?.id ?? null,
+      chatId: ctx.chat?.id ?? null,
+      action: "entitlement.error",
+      outcome: "error",
+      detail: String(error).slice(0, 200),
+    });
+    outcome = { ok: false, state: "FAILED", error: String(error) };
+  }
+  // If the journal cannot persist the intent, the write still happens (the entitlement is
+  // reversible) but the degraded path is recorded so it is never silent.
+  if (!outcome.ok && outcome.state !== "REFUSED") {
+    const direct = await deps.users.setPlan(target, plan);
+    await deps.systemEvents({
+      kind: "system",
+      actorId: ctx.from?.id ?? null,
+      chatId: ctx.chat?.id ?? null,
+      action: "entitlement.journal_degraded",
+      outcome: direct ? "allowed" : "error",
+      detail: `${kind} ${plan} applied without a journal row`,
+    });
+    return { ok: direct, refused: false };
+  }
+  if (outcome.state === "REFUSED") {
+    // A prior identical intent exists. Reconcile against the stored plan rather than
+    // trusting the journal row: the entitlement may never have landed.
+    const current = await deps.users.get(target);
+    if (current && current.plan !== plan) {
+      const applied = await deps.users.setPlan(target, plan);
+      await deps.systemEvents({
+        kind: "system",
+        actorId: ctx.from?.id ?? null,
+        chatId: ctx.chat?.id ?? null,
+        action: "entitlement.reconciled",
+        outcome: applied ? "allowed" : "error",
+        detail: `${plan} applied over ${current.plan}`,
+      });
+      return { ok: applied, refused: false };
+    }
+    return { ok: true, refused: true };
+  }
+  return { ok: outcome.ok, refused: false };
+}
+
 export function registerOwnerManagement(bot: Composer<Context>, deps: BotDeps): void {
   bot.command("owners", async (ctx) => {
     if (await denyIfNotOwner(deps, ctx, "/owners")) return;
@@ -63,7 +138,12 @@ export function registerOwnerManagement(bot: Composer<Context>, deps: BotDeps): 
       },
       async () => {
         const profile = await deps.users.get(target!);
-        if (!profile) throw new Error("that user has never started the bot");
+        if (!profile) {
+          // Refused before any external call: a definite failure, never UNCERTAIN.
+          const refusal = new Error("that user has never started the bot");
+          (refusal as Error & { definite?: boolean }).definite = true;
+          throw refusal;
+        }
         const ok = await deps.users.setRole(target!, "GLOBAL_OWNER");
         if (!ok) throw new Error("role write failed");
         return { target };
@@ -156,11 +236,16 @@ export function registerOwnerManagement(bot: Composer<Context>, deps: BotDeps): 
       await ctx.reply(`⛔ ${escapeHtml(verdict.reason)}`);
       return;
     }
-    const ok = await deps.users.setPlan(target!, "LIFETIME_PREMIUM");
+    const result = await writeEntitlement(deps, ctx, target!, "LIFETIME_PREMIUM", "grant");
+    // Never claim success without reading the stored plan back.
+    const after = await deps.users.get(target!);
+    const confirmed = result.ok && after?.plan === "LIFETIME_PREMIUM";
     await ctx.reply(
-      ok
+      confirmed
         ? `✅ Lifetime premium granted to <code>${target}</code>.`
-        : "⛔ Could not write that entitlement.",
+        : result.refused
+          ? "⛔ That entitlement was already granted; nothing was written again."
+          : `⛔ Not granted. Stored plan: ${escapeHtml(String(after?.plan ?? "unknown"))}.`,
       { parse_mode: "HTML" },
     );
   });
@@ -173,11 +258,13 @@ export function registerOwnerManagement(bot: Composer<Context>, deps: BotDeps): 
       await ctx.reply(`⛔ ${escapeHtml(verdict.reason)}`);
       return;
     }
-    const ok = await deps.users.setPlan(target!, "FREE");
+    const result = await writeEntitlement(deps, ctx, target!, "FREE", "revoke");
     await ctx.reply(
-      ok
+      result.ok
         ? `✅ Premium revoked for <code>${target}</code>.`
-        : "⛔ Could not write that entitlement.",
+        : result.refused
+          ? "⛔ That revocation was already applied; nothing was written again."
+          : "⛔ Could not write that entitlement.",
       { parse_mode: "HTML" },
     );
   });

@@ -85,6 +85,8 @@ function ruleCard(route: ForwardRoute): string {
     `Mode <b>${route.deliveryMode}</b> · caption <b>${route.captionMode}</b>`,
     `Include <code>${escapeHtml(route.keywordsInclude.join(",") || "—")}</code> · exclude <code>${escapeHtml(route.keywordsExclude.join(",") || "—")}</code>`,
     `Media <code>${escapeHtml(route.mediaTypes.join(",") || "all")}</code>`,
+    `Links <b>${route.blockLinks ? "blocked" : "allowed"}</b> · forwarded <b>${route.blockForwarded ? "blocked" : "allowed"}</b>`,
+    `Delivery limit <b>${route.deliveryLimit > 0 ? route.deliveryLimit : "none"}</b>`,
     `Status <b>${route.enabled ? "active" : "paused"}</b> · revision ${route.configVersion}`,
     "",
     "<i>Rules start paused. Activation is a separate, explicit step.</i>",
@@ -132,6 +134,7 @@ export function registerRelayCommands(bot: Composer<Context>, deps: BotDeps): vo
         callback_data: `${route.enabled ? "rl:off" : "rl:on"}:${route.routeId}`,
       },
       { text: `🧪 Test ${route.routeId}`, callback_data: `rl:t:${route.routeId}` },
+      { text: `⚙️ ${route.routeId}`, callback_data: `rl:r:${route.routeId}` },
     ]);
     await ctx
       .reply(lines.join("\n"), {
@@ -159,7 +162,54 @@ export function registerRelayCommands(bot: Composer<Context>, deps: BotDeps): vo
     } else if (await denyIfNotOwner(deps, ctx, "/relay")) {
       return;
     }
-    await panel(ctx);
+    const args = String((ctx.match as string | undefined) ?? "").trim();
+    if (args.length === 0) {
+      await panel(ctx);
+      return;
+    }
+    // /relay kw <id> include|exclude <comma,list>
+    const parts = args.split(/\s+/);
+    if (parts[0]?.toLowerCase() !== "kw" || parts.length < 4) {
+      await ctx.reply("Use /relay for the panel, or /relay kw <id> include|exclude <comma,list>.");
+      return;
+    }
+    const routeId = String(parts[1]);
+    const which = String(parts[2]).toLowerCase();
+    if (which !== "include" && which !== "exclude") {
+      await ctx.reply("Keyword list must be include or exclude.");
+      return;
+    }
+    const route = await deps.forwardRoutes.byRouteId(routeId);
+    if (!route) {
+      await ctx.reply("Unknown rule.");
+      return;
+    }
+    const list = parts.slice(3).join(" ").split(",").map((v) => v.trim()).filter((v) => v.length > 0);
+    const patch = which === "include" ? { keywords_include: list.join(",") } : { keywords_exclude: list.join(",") };
+    const outcome = await deps.journal.run(
+      {
+        actionRef: newActionRef("k"),
+        updateId: Number(ctx.update.update_id ?? 0),
+        actorId: ctx.from?.id ?? 0,
+        chatId: route.destChatId,
+        engine: "relay",
+        actionType: "relay.rule.keywords",
+        args: { route: routeId, field: which, count: list.length },
+        risk: "low",
+        authStatus: "telegram_administrator",
+        idempotencyKey: `relay:kw:${routeId}:${which}:${route.configVersion}`,
+      },
+      async () => {
+        const updated = await deps.forwardRoutes.patch(routeId, patch, ctx.from?.id ?? 0);
+        if (!updated) throw new Error("rule could not be updated");
+        return true;
+      },
+    );
+    await ctx.reply(
+      outcome.ok
+        ? `✅ ${which} list saved (${list.length} term(s)).`
+        : `⛔ Not saved: ${outcome.state}.`,
+    );
   });
 
   bot.callbackQuery("rl:p", async (ctx) => {
@@ -385,6 +435,74 @@ export function registerRelayCommands(bot: Composer<Context>, deps: BotDeps): vo
     await ctx
       .answerCallbackQuery({ text: outcome.ok ? (enable ? "Activated" : "Paused") : `Failed: ${outcome.state}` })
       .catch(() => undefined);
+    if (outcome.ok) await panel(ctx);
+  });
+
+  bot.callbackQuery(/^rl:r:([a-z0-9]+)$/, async (ctx) => {
+    if (!(await operatorGate(ctx))) return;
+    const routeId = String((ctx.match as RegExpMatchArray)[1] ?? "");
+    const route = await deps.forwardRoutes.byRouteId(routeId);
+    if (!route) {
+      await ctx.answerCallbackQuery({ text: "Unknown rule.", show_alert: true }).catch(() => undefined);
+      return;
+    }
+    await ctx.answerCallbackQuery().catch(() => undefined);
+    await ctx.reply(ruleCard(route), {
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: route.blockLinks ? "🔗 Unblock links" : "🔗 Block links", callback_data: `rl:fl:${route.routeId}` },
+            { text: route.blockForwarded ? "➡️ Allow fwd" : "➡️ Block fwd", callback_data: `rl:fw:${route.routeId}` },
+          ],
+          [
+            { text: `📦 Limit ${route.deliveryLimit > 0 ? route.deliveryLimit : "none"}`, callback_data: `rl:dl:${route.routeId}` },
+            { text: route.enabled ? "⏸ Pause" : "▶️ Activate", callback_data: `${route.enabled ? "rl:off" : "rl:on"}:${route.routeId}` },
+          ],
+          [
+            { text: "📊 History", callback_data: `rl:h:${route.routeId}` },
+            { text: "🔙 Rules", callback_data: "rl:p" },
+          ],
+        ],
+      },
+    });
+  });
+
+  bot.callbackQuery(/^rl:(fl|fw|dl):([a-z0-9]+)$/, async (ctx) => {
+    if (!(await operatorGate(ctx))) return;
+    const which = String((ctx.match as RegExpMatchArray)[1] ?? "");
+    const routeId = String((ctx.match as RegExpMatchArray)[2] ?? "");
+    const route = await deps.forwardRoutes.byRouteId(routeId);
+    if (!route) {
+      await ctx.answerCallbackQuery({ text: "Unknown rule.", show_alert: true }).catch(() => undefined);
+      return;
+    }
+    const patch: Record<string, unknown> =
+      which === "fl"
+        ? { block_links: !route.blockLinks }
+        : which === "fw"
+          ? { block_forwarded: !route.blockForwarded }
+          : { delivery_limit: route.deliveryLimit >= 50 ? 0 : route.deliveryLimit === 0 ? 5 : route.deliveryLimit * 2 };
+    const outcome = await deps.journal.run(
+      {
+        actionRef: newActionRef("r"),
+        updateId: Number(ctx.update.update_id ?? 0),
+        actorId: ctx.from?.id ?? 0,
+        chatId: route.destChatId,
+        engine: "relay",
+        actionType: "relay.rule.filters",
+        args: { route: routeId, field: which, patch },
+        risk: "low",
+        authStatus: "telegram_administrator",
+        idempotencyKey: `relay:filters:${routeId}:${which}:${route.configVersion}`,
+      },
+      async () => {
+        const updated = await deps.forwardRoutes.patch(routeId, patch, ctx.from?.id ?? 0);
+        if (!updated) throw new Error("rule could not be updated");
+        return true;
+      },
+    );
+    await ctx.answerCallbackQuery({ text: outcome.ok ? "Saved" : `Failed: ${outcome.state}` }).catch(() => undefined);
     if (outcome.ok) await panel(ctx);
   });
 

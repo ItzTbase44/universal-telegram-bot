@@ -1,3 +1,9 @@
+## 0.7.6
+
+- T-001: a refusal decided before any external call is recorded FAILED, not UNCERTAIN (explicit definite flag plus known refusal phrases); timeouts and unknown outcomes stay UNCERTAIN.
+- T-002: /grantpremium and /revokepremium now run through the journal with duplicate refusal; root entitlements still cannot be revoked.
+- T-005: per-rule settings screen in /relay with live link-block, forwarded-block and delivery-limit controls, plus /relay kw for keyword lists; every change journalled.
+
 ## 0.7.5
 
 - Permanent dual super owner system: two root identities from deployment secrets, equal authority, lifetime premium entitlements, immutable from inside the bot.

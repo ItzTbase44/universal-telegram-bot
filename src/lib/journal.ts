@@ -93,6 +93,9 @@ export function argsJson(args: Record<string, unknown>): string {
  * happened. Getting this backwards is how bots double-post.
  */
 export function classifyFailure(error: unknown): "FAILED" | "UNCERTAIN" {
+  // A caller that knows the operation was refused before any external call sets this flag,
+  // so a business validation failure is never recorded as an unknown external outcome.
+  if ((error as { definite?: boolean } | null)?.definite === true) return "FAILED";
   const message = String(
     (error as { description?: string; message?: string })?.description ??
       (error as { message?: string })?.message ??
@@ -116,6 +119,8 @@ export function classifyFailure(error: unknown): "FAILED" | "UNCERTAIN" {
     "chat_write_forbidden",
     "message is too long",
     "too many requests",
+    "never started the bot",
+    "is not a registered user",
   ];
   if (definite.some((needle) => message.includes(needle))) return "FAILED";
   const uncertain = [

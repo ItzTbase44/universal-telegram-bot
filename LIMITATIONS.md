@@ -421,3 +421,15 @@ Delegation and revocation are.
 The granular eleven-role matrix (SECURITY_ADMIN, AUTOMATION_ADMIN, CONTENT_ADMIN, SUPPORT_ADMIN,
 COMMUNITY_ADMIN, PREMIUM_USER, STANDARD_USER, SUSPENDED_USER) is not implemented. Only
 SUPER_OWNER, GLOBAL_OWNER, REGISTERED_USER and RESTRICTED_USER exist.
+
+## Open defect: T-002 entitlement journal (build 0.7.6)
+
+/grantpremium and /revokepremium reach the handler and answer, but no entitlement journal row is
+written and the stored plan does not change, even for an existing user. Evidence gathered:
+no denial audit row (so the owner gate passed), no system event from the degraded or reconciled
+paths (so writeEntitlement is never entered or exits before the journal), and no
+entitlement.grant row of any state. The handler now reads the plan back and refuses to claim
+success when the stored plan did not change, so the bot cannot report a false grant.
+
+Next diagnostic step: log the protectRoot verdict and the journal store return value for one
+call, then fix the branch that swallows the write. T-002 stays open.

@@ -66,6 +66,7 @@ const MODULES = [
 const SUITES = [
   "tests/forward.test.mjs",
   "tests/relay.test.mjs",
+  "tests/selfheal.test.mjs",
   "tests/superowners.test.mjs",
   "tests/relay-advanced.test.mjs",
   "tests/ai.test.mjs",

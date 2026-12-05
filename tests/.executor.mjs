@@ -59,6 +59,7 @@ function idempotencyKey(chatId, targetId, action, updateId) {
 
 // src/lib/journal.ts
 function classifyFailure(error) {
+  if (error?.definite === true) return "FAILED";
   const message = String(
     error?.description ?? error?.message ?? error ?? ""
   ).toLowerCase();
@@ -78,7 +79,9 @@ function classifyFailure(error) {
     "topic closed",
     "chat_write_forbidden",
     "message is too long",
-    "too many requests"
+    "too many requests",
+    "never started the bot",
+    "is not a registered user"
   ];
   if (definite.some((needle) => message.includes(needle))) return "FAILED";
   const uncertain = [

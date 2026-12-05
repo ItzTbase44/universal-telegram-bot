@@ -71,7 +71,7 @@ var TRIGGERS = [
   "config_change",
   "manual"
 ];
-var ACTION_KINDS = ["notify_owners", "send_chat_message", "insight_digest"];
+var ACTION_KINDS = ["notify_owners", "send_chat_message", "insight_digest", "studio_announce", "support_ticket"];
 function isFlowTrigger(value) {
   return typeof value === "string" && TRIGGERS.includes(value);
 }
@@ -131,7 +131,8 @@ function mapWorkflow(record) {
     runCount: Number(record.run_count ?? 0),
     lastRunAt: String(record.last_run_at ?? ""),
     error: String(record.error ?? ""),
-    createdAt: String(record.created_date ?? "")
+    createdAt: String(record.created_date ?? ""),
+    createdBy: Number(record.created_by ?? 0)
   };
 }
 function matchesConditions(workflow, event) {
@@ -216,6 +217,22 @@ var FlowRepository = class {
   async setState(id, state, actorId) {
     try {
       await this.client.update(id, { state, enabled: state === "ACTIVE", updated_by: actorId });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  async updateTrigger(id, trigger, actorId) {
+    try {
+      await this.client.update(id, { trigger, updated_by: actorId });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  async updateActions(id, actions, actorId) {
+    try {
+      await this.client.update(id, { actions: JSON.stringify(actions.slice(0, 3)), updated_by: actorId });
       return true;
     } catch {
       return false;
@@ -354,6 +371,16 @@ var TRIGGER_MAP = {
 function isSyntheticChat(chatId) {
   return chatId !== null && chatId <= -1009999999e3 && chatId >= -1009999999999;
 }
+async function creatorStillAuthorized(deps, ctx, workflow) {
+  if (workflow.createdBy === 0) return true;
+  if (deps.config.ownerIds.includes(workflow.createdBy)) return true;
+  try {
+    const member = await ctx.api.getChatMember(workflow.chatId, workflow.createdBy);
+    return member.status === "administrator" || member.status === "creator";
+  } catch {
+    return false;
+  }
+}
 function flowEvents(deps) {
   return async (ctx, next) => {
     await next();
@@ -377,11 +404,25 @@ function flowEvents(deps) {
         text,
         messageType: text ? "text" : "media",
         membership: trigger === "member_joined" ? "joined" : void 0,
-        depth: 0
+        depth: 0,
+        actorId: event.actorId ?? 0
       };
       for (const workflow of workflows) {
         const decision = decide(workflow, flowEvent);
         if (!decision.fire) continue;
+        if (!await creatorStillAuthorized(deps, ctx, workflow)) {
+          await store.setState(workflow.id, "PAUSED", 0);
+          await store.recordRun({
+            workflowId: workflow.id,
+            chatId,
+            trigger: workflow.trigger,
+            eventId: flowEvent.id,
+            state: "SKIPPED",
+            steps: [],
+            error: "creator lost staff rights; workflow paused"
+          });
+          continue;
+        }
         if (await store.alreadyRan(workflow.id, flowEvent.id)) continue;
         const steps = [];
         let error = "";
@@ -407,9 +448,28 @@ function flowEvents(deps) {
                 }
               } else if (action.kind === "send_chat_message") {
                 await ctx.api.sendMessage(chatId, action.text || workflow.name).catch(() => void 0);
-              } else {
+              } else if (action.kind === "insight_digest") {
                 const line = await digest(deps.analytics, chatId);
                 await ctx.api.sendMessage(chatId, line, { parse_mode: "HTML" }).catch(() => void 0);
+              } else if (action.kind === "studio_announce") {
+                await deps.studio.create({
+                  actor_id: workflow.createdBy || deps.config.ownerIds[0],
+                  body: `${action.text || workflow.name}
+
+${flowEvent.text ?? ""}`.slice(0, 900),
+                  dest_chat_id: chatId,
+                  media_kind: "text",
+                  status: "DRAFT",
+                  title: workflow.name.slice(0, 60)
+                });
+              } else if (action.kind === "support_ticket") {
+                await deps.support.create({
+                  user_id: flowEvent.actorId ?? 0,
+                  subject: (flowEvent.text ?? workflow.name).slice(0, 60),
+                  thread: JSON.stringify([{ at: (/* @__PURE__ */ new Date()).toISOString(), actorId: flowEvent.actorId ?? 0, body: (flowEvent.text ?? "").slice(0, 400), internal: false }]),
+                  status: "OPEN",
+                  priority: "NORMAL"
+                });
               }
             }
             return true;

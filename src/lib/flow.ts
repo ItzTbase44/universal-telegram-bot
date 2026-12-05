@@ -21,7 +21,7 @@ export type FlowTrigger =
 
 export type FlowState = "ACTIVE" | "PAUSED" | "DISABLED";
 
-export type FlowActionKind = "notify_owners" | "send_chat_message" | "insight_digest";
+export type FlowActionKind = "notify_owners" | "send_chat_message" | "insight_digest" | "studio_announce" | "support_ticket";
 
 export interface FlowAction {
   kind: FlowActionKind;
@@ -54,6 +54,7 @@ export interface FlowWorkflow {
   lastRunAt: string;
   error: string;
   createdAt: string;
+  createdBy: number;
 }
 
 export interface FlowEvent {
@@ -65,6 +66,7 @@ export interface FlowEvent {
   securityLevel?: string;
   membership?: string;
   depth?: number;
+  actorId?: number;
 }
 
 export const MAX_ACTION_CHAINS = 2;
@@ -73,7 +75,7 @@ const TRIGGERS: FlowTrigger[] = [
   "message", "member_joined", "join_request", "channel_post", "security_incident", "config_change", "manual",
 ];
 
-const ACTION_KINDS: FlowActionKind[] = ["notify_owners", "send_chat_message", "insight_digest"];
+const ACTION_KINDS: FlowActionKind[] = ["notify_owners", "send_chat_message", "insight_digest", "studio_announce", "support_ticket"];
 
 export function isFlowTrigger(value: unknown): value is FlowTrigger {
   return typeof value === "string" && (TRIGGERS as string[]).includes(value);
@@ -143,6 +145,7 @@ export function mapWorkflow(record: Record<string, unknown>): FlowWorkflow {
     lastRunAt: String(record.last_run_at ?? ""),
     error: String(record.error ?? ""),
     createdAt: String(record.created_date ?? ""),
+    createdBy: Number(record.created_by ?? 0),
   };
 }
 
@@ -246,6 +249,24 @@ export class FlowRepository {
   async setState(id: string, state: FlowState, actorId: number): Promise<boolean> {
     try {
       await this.client.update(id, { state, enabled: state === "ACTIVE", updated_by: actorId });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async updateTrigger(id: string, trigger: FlowTrigger, actorId: number): Promise<boolean> {
+    try {
+      await this.client.update(id, { trigger, updated_by: actorId });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async updateActions(id: string, actions: FlowAction[], actorId: number): Promise<boolean> {
+    try {
+      await this.client.update(id, { actions: JSON.stringify(actions.slice(0, 3)), updated_by: actorId });
       return true;
     } catch {
       return false;

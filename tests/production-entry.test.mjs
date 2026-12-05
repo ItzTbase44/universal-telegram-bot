@@ -79,7 +79,11 @@ function fakeResult(method, payload) {
   const chat = payload?.chat_id ?? PRIVATE;
   if (method === "getMe") return { id: 8844372626, is_bot: true, first_name: "Nexus", username: "ItzGCMbot" };
   if (method === "getChat") return { id: chat, type: chat === GROUP ? "supergroup" : "private", title: "adda group" };
-  if (method === "getChatMember") return { status: "administrator", user: { id: OWNER, is_bot: false, first_name: "O" } };
+  if (method === "getChatMember") {
+    // A demoted administrator is how this harness models permission revocation.
+    const status = payload?.user_id === 555000 ? "member" : "administrator";
+    return { status, user: { id: payload?.user_id ?? OWNER, is_bot: false, first_name: "U" } };
+  }
   if (method === "getChatAdministrators") return [{ status: "creator", user: { id: OWNER, is_bot: false, first_name: "O" } }];
   if (method === "getMyCommands" || method === "setMyCommands") return true;
   if (method === "getWebhookInfo") return { url: "https://example.test/hook", pending_update_count: 0 };
@@ -136,6 +140,10 @@ const deps = {
     },
   },
   systemEvents: (event) => { store("TelegramSystemEvent").push({ ...event, at: new Date().toISOString() }); return Promise.resolve(); },
+  channels: { list: async (limit = 10) => store("TelegramChannel").slice(0, limit).map((row) => ({ id: Number(row.chat_id ?? row.id), title: row.title, chatId: Number(row.chat_id ?? row.id) })) },
+  support: client("TelegramSupportTicket"),
+  studio: client("TelegramStudioPost"),
+  vault: client("TelegramVaultFile"),
   flow: client("TelegramFlowWorkflow"),
   flowRuns: client("TelegramFlowRun"),
   flowDrafts: client("TelegramFlowDraft"),
@@ -147,7 +155,8 @@ const deps = {
     moderation: client("TelegramModerationEvent"),
     forward: client("TelegramForwardEvent"),
     journal: client("TelegramActionExecution"),
-    support: client("TelegramSupportTicket"),
+    channels: { list: async (limit = 10) => store("TelegramChannel").slice(0, limit).map((row) => ({ id: Number(row.chat_id ?? row.id), title: row.title, chatId: Number(row.chat_id ?? row.id) })) },
+  support: client("TelegramSupportTicket"),
     vault: client("TelegramVaultFile"),
     studio: client("TelegramStudioPost"),
     joinRequests: client("TelegramJoinRequest"),
@@ -314,6 +323,53 @@ await dispatch({
   },
 });
 check("disabled workflow did not run", !calls.some((call) => call.payload?.text === "off"));
+
+console.log("flow: multiple actions across engines");
+store("TelegramFlowWorkflow").push({
+  id: "wf-cross", chat_id: GROUP, name: "Triage", trigger: "message",
+  conditions: JSON.stringify({ keywords: ["broken"] }),
+  actions: JSON.stringify([{ kind: "support_ticket", text: "" }, { kind: "studio_announce", text: "Community report" }]),
+  state: "ACTIVE", enabled: true, run_count: 0, created_by: OWNER,
+});
+await dispatch({
+  update_id: nextId(),
+  message: {
+    message_id: nextId(), date: Math.floor(Date.now() / 1000),
+    chat: { id: GROUP, type: "supergroup", title: "adda group" },
+    from: { id: 777010, is_bot: false, first_name: "Member" },
+    text: "the bot is broken again",
+  },
+});
+const tickets = store("TelegramSupportTicket");
+const drafts = store("TelegramStudioPost");
+check("cross-engine run opened a support ticket", tickets.length === 1, JSON.stringify(tickets));
+check("ticket belongs to the member who triggered it", tickets[0]?.user_id === 777010);
+check("ticket is OPEN", tickets[0]?.status === "OPEN");
+check("cross-engine run saved a Studio draft", drafts.length === 1, JSON.stringify(drafts));
+check("Studio draft is not published", drafts[0]?.status === "DRAFT");
+check("cross-engine run recorded both steps", String(store("TelegramFlowRun").at(-1)?.steps ?? "").includes("support_ticket"));
+check("cross-engine run is COMPLETED", store("TelegramFlowRun").at(-1)?.state === "COMPLETED");
+
+console.log("flow: authorization re-checked at execution time");
+store("TelegramFlowWorkflow").push({
+  id: "wf-demoted", chat_id: GROUP, name: "Demoted admin flow", trigger: "message",
+  conditions: JSON.stringify({}), actions: JSON.stringify([{ kind: "send_chat_message", text: "demoted-marker" }]),
+  state: "ACTIVE", enabled: true, run_count: 0, created_by: 555000,
+});
+const runsBefore = store("TelegramFlowRun").length;
+await dispatch({
+  update_id: nextId(),
+  message: {
+    message_id: nextId(), date: Math.floor(Date.now() / 1000),
+    chat: { id: GROUP, type: "supergroup", title: "adda group" },
+    from: { id: 777011, is_bot: false, first_name: "Member" },
+    text: "anything at all",
+  },
+});
+const demoted = store("TelegramFlowWorkflow").find((row) => row.id === "wf-demoted");
+check("workflow of a demoted creator did not send", !calls.some((call) => call.payload?.text === "demoted-marker"));
+check("workflow of a demoted creator was paused", demoted?.state === "PAUSED", JSON.stringify(demoted));
+check("skipped execution recorded", store("TelegramFlowRun").slice(runsBefore).some((row) => row.state === "SKIPPED"));
 
 console.log("unmatched command is not silently swallowed");
 const unknown = await dispatch(commandUpdate("/definitelynotacommand"));

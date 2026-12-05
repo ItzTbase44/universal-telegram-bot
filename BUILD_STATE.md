@@ -122,3 +122,21 @@ handler.
 | SUPPORT | yes | yes (support-vault, production-entry) | priority/assign/search live |
 | COMMAND | yes | yes (rbac, superowners) | /owners /roles routed |
 | CORE | yes | yes (nexus, updates) | /start /help /id /ping live |
+
+## 0.9.0 (2026-12-05)
+
+Hash cfaca4a24357520c, bundle 403,465 bytes, commit 34b432e, 1491 tests / 39 suites, typecheck clean.
+FLOW completed further and live-verified: templates (Scam watch created DISABLED with keyword
+conditions and one action), clone (copy row created), edit trigger (message -> member_joined read
+back), add action (support_ticket appended, two actions stored). New action kinds studio_announce
+and support_ticket give real cross-engine automation: a community message can open a support ticket
+and save a Studio draft, both proven in the production-entry harness. Authorization is now re-checked
+at execution time: a workflow whose creator is no longer an administrator is paused and the run is
+recorded SKIPPED, proven with a demoted-creator fixture.
+AI provider transport implemented and unit-tested: OpenAI, Anthropic, Gemini and Grok request shapes,
+typed outcomes (auth, rate_limit, timeout, network, provider_error, bad_request, unsupported),
+retryability classification, bounded tokens and timeouts, secret scrubbing of error bodies, and a
+refusal to guess an undocumented Base44 endpoint. With no key present the AI engine states plainly
+that only the deterministic interpreter is active and prints the exact setup requirement
+(one provider key such as OPENAI_API_KEY plus optional AI_MODEL).
+STUDIO media was attempted and reverted: its integration assertion failed, so it is not shipped.

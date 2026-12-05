@@ -90,3 +90,14 @@ manual run journalled, run history, emergency stop, dedupe fail-closed, loop dep
 chat guard. Live evidence: create DISABLED -> ACTIVE -> run COMPLETED -> DISABLED.
 
 ## T-026 STUDIO publish NEXUS_STUDIO_TEST_080 — BLOCKED (owner confirmation)
+
+
+## T-029 STUDIO media publishing — NOT_STARTED (evidence recorded)
+Attempted 0.9.0: media-aware drafts (media_kind + file_id), sendPhoto/sendVideo/sendDocument/
+sendAudio publish path, and a media capture handler in the compose state. The production-entry
+integration test did not observe a draft row for a photo message, so the capture handler is not
+reached through the real entry point. Cause not yet isolated (candidate: filter registration
+precedence for message:photo in the compose state, or the channel destination lookup inside the
+handler). Code was reverted before release: production must never carry an unverified path.
+Next executable action: reproduce locally with a minimal bot that registers only the media filter,
+confirm grammY filter-array matching, then re-add capture with the assertion first.

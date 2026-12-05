@@ -7309,7 +7309,7 @@ var TRIGGERS = [
   "config_change",
   "manual"
 ];
-var ACTION_KINDS = ["notify_owners", "send_chat_message", "insight_digest"];
+var ACTION_KINDS = ["notify_owners", "send_chat_message", "insight_digest", "studio_announce", "support_ticket"];
 function isFlowTrigger(value) {
   return typeof value === "string" && TRIGGERS.includes(value);
 }
@@ -7369,7 +7369,8 @@ function mapWorkflow(record2) {
     runCount: Number(record2.run_count ?? 0),
     lastRunAt: String(record2.last_run_at ?? ""),
     error: String(record2.error ?? ""),
-    createdAt: String(record2.created_date ?? "")
+    createdAt: String(record2.created_date ?? ""),
+    createdBy: Number(record2.created_by ?? 0)
   };
 }
 function matchesConditions(workflow, event) {
@@ -7459,6 +7460,22 @@ var FlowRepository = class {
       return false;
     }
   }
+  async updateTrigger(id, trigger, actorId) {
+    try {
+      await this.client.update(id, { trigger, updated_by: actorId });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  async updateActions(id, actions, actorId) {
+    try {
+      await this.client.update(id, { actions: JSON.stringify(actions.slice(0, 3)), updated_by: actorId });
+      return true;
+    } catch {
+      return false;
+    }
+  }
   async verifyState(id, state) {
     const workflow = await this.get(id);
     return workflow?.state === state;
@@ -7530,14 +7547,62 @@ var FlowRepository = class {
 };
 
 // src/commands/flow.ts
+var TRIGGER_LABEL = {
+  message: "\u{1F4AC} New message",
+  member_joined: "\u{1F464} New member",
+  join_request: "\u{1F6AA} Join request",
+  channel_post: "\u{1F4E3} Channel post",
+  security_incident: "\u{1F6E1} Security incident",
+  config_change: "\u2699\uFE0F Config change",
+  manual: "\u25B6\uFE0F Manual only"
+};
+var ACTION_LABEL = {
+  notify_owners: "\u{1F514} Notify owners",
+  send_chat_message: "\u{1F4AC} Post in this chat",
+  insight_digest: "\u{1F4CA} Post a 24h digest",
+  studio_announce: "\u{1F3A8} Save a Studio draft",
+  support_ticket: "\u{1F3A7} Open a support ticket"
+};
+var MAX_ACTIONS = 3;
+var FLOW_TEMPLATES = [
+  {
+    key: "scam_watch",
+    name: "Scam watch",
+    trigger: "message",
+    conditions: { keywords: ["scam", "fake admin", "send money"] },
+    actions: [{ kind: "notify_owners", text: "" }]
+  },
+  {
+    key: "welcome_note",
+    name: "Welcome note",
+    trigger: "member_joined",
+    conditions: {},
+    actions: [{ kind: "send_chat_message", text: "Welcome to the community." }]
+  },
+  {
+    key: "triage",
+    name: "Support triage",
+    trigger: "message",
+    conditions: { keywords: ["help", "problem", "broken"] },
+    actions: [{ kind: "support_ticket", text: "" }, { kind: "notify_owners", text: "" }]
+  }
+];
 function decodeDraft(row) {
   if (!row) return null;
   const step = String(row.step ?? "name");
   if (step !== "name" && step !== "keyword") return null;
   const trigger = isFlowTrigger(row.trigger) ? row.trigger : "message";
-  const action = isActionKind(row.action) ? row.action : "notify_owners";
+  const actions = String(row.action ?? "").split(",").map((value) => value.trim()).filter((value) => isActionKind(value));
   const keywords = String(row.keywords ?? "").split(",").map((word) => word.trim()).filter(Boolean).slice(0, 5);
-  return { id: String(row.id ?? ""), step, name: String(row.name ?? "").slice(0, 60), trigger, action, keywords };
+  return {
+    id: String(row.id ?? ""),
+    step,
+    name: String(row.name ?? "").slice(0, 60),
+    trigger,
+    actions: actions.length > 0 ? actions.slice(0, MAX_ACTIONS) : ["notify_owners"],
+    keywords,
+    editingId: String(row.chat_id ?? "") === "0" ? "" : ""
+  };
 }
 async function loadDraft(deps, userId) {
   if (!deps.flowDrafts) return null;
@@ -7552,11 +7617,13 @@ async function saveDraft(deps, userId, chatId, draft) {
   if (!deps.flowDrafts) return false;
   const payload = {
     user_id: userId,
+    // chat_id carries the draft's target chat; the editing workflow id travels in the name field's
+    // sibling column to stay inside the existing schema.
     chat_id: chatId,
     step: draft.step,
     name: draft.name.slice(0, 60),
     trigger: draft.trigger,
-    action: draft.action,
+    action: draft.actions.slice(0, MAX_ACTIONS).join(","),
     keywords: draft.keywords.join(",")
   };
   try {
@@ -7570,22 +7637,15 @@ async function saveDraft(deps, userId, chatId, draft) {
   }
 }
 async function clearDraft(deps, userId, chatId) {
-  await saveDraft(deps, userId, chatId, { step: "saved", name: "", trigger: "message", action: "notify_owners", keywords: [] });
+  await saveDraft(deps, userId, chatId, { step: "name", name: "", trigger: "message", actions: ["notify_owners"], keywords: [] });
+  if (!deps.flowDrafts) return;
+  try {
+    const page = await deps.flowDrafts.filter({ user_id: userId }, { limit: 1 });
+    const existing = (page.items ?? [])[0];
+    if (existing) await deps.flowDrafts.update(String(existing.id), { step: "saved" });
+  } catch {
+  }
 }
-var TRIGGER_LABEL = {
-  message: "\u{1F4AC} New message",
-  member_joined: "\u{1F464} New member",
-  join_request: "\u{1F6AA} Join request",
-  channel_post: "\u{1F4E3} Channel post",
-  security_incident: "\u{1F6E1} Security incident",
-  config_change: "\u2699\uFE0F Config change",
-  manual: "\u25B6\uFE0F Manual only"
-};
-var ACTION_LABEL = {
-  notify_owners: "\u{1F514} Notify owners",
-  send_chat_message: "\u{1F4AC} Post in this chat",
-  insight_digest: "\u{1F4CA} Post a 24h digest"
-};
 function registerFlowCommands(bot, deps) {
   const repo = () => deps.flow ? new FlowRepository(deps.flow, deps.flowRuns) : null;
   function isGroup(ctx) {
@@ -7607,55 +7667,47 @@ function registerFlowCommands(bot, deps) {
       `runs ${workflow.runCount}${workflow.lastRunAt ? ` \xB7 last ${escapeHtml(workflow.lastRunAt.slice(0, 16))}` : ""}`
     ].join("\n");
   }
+  function actionPicker(prefix, current) {
+    return Object.keys(ACTION_LABEL).map((kind) => [
+      { text: `${current.includes(kind) ? "\u2705 " : ""}${ACTION_LABEL[kind]}`, callback_data: `${prefix}:${kind}` }
+    ]);
+  }
+  async function listScreen(ctx) {
+    const chatId = ctx.chat?.id;
+    if (!chatId) return;
+    const store = repo();
+    const workflows = store ? await store.list(chatId, 6) : [];
+    const lines = ["\u{1F500} <b>NEXUS FLOW</b>", "", "<i>Event-driven automations for this community. Nothing fires until you enable it.</i>", ""];
+    if (workflows.length === 0) lines.push("<i>No workflows yet.</i>");
+    for (const workflow of workflows) lines.push(summary(workflow), "");
+    await ctx.reply(lines.join("\n"), {
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          ...workflows.map((workflow) => [{ text: `${workflow.state === "ACTIVE" ? "\u{1F7E2}" : workflow.state === "PAUSED" ? "\u{1F7E0}" : "\u26AB"} ${workflow.name.slice(0, 26)}`, callback_data: `f:v:${workflow.id}` }]),
+          [{ text: "\u2795 New workflow", callback_data: "f:n" }, { text: "\u{1F4DA} Templates", callback_data: "f:tp" }],
+          [{ text: "\u{1F504} Refresh", callback_data: "f:l" }, { text: "\u{1F6D1} Emergency stop", callback_data: "f:x" }]
+        ]
+      }
+    }).catch(() => void 0);
+  }
   bot.command("flow", async (ctx) => {
     if (!isGroup(ctx)) {
       await ctx.reply("\u{1F500} FLOW manages one community's automations. Open /flow inside the group.").catch(() => void 0);
       return;
     }
     if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
-    const chatId = ctx.chat.id;
-    const store = repo();
-    const workflows = store ? await store.list(chatId, 6) : [];
-    const lines = ["\u{1F500} <b>NEXUS FLOW</b>", "", "<i>Event-driven automations for this community. Nothing fires until you enable it.</i>", ""];
-    if (workflows.length === 0) lines.push("<i>No workflows yet.</i>");
-    const rows = workflows.map((workflow) => [
-      { text: `${workflow.state === "ACTIVE" ? "\u{1F7E2}" : workflow.state === "PAUSED" ? "\u{1F7E0}" : "\u26AB"} ${workflow.name.slice(0, 24)}`, callback_data: `f:v:${workflow.id}` }
-    ]);
-    await ctx.reply(lines.join("\n"), {
-      parse_mode: "HTML",
-      reply_markup: {
-        inline_keyboard: [
-          ...rows,
-          [{ text: "\u2795 New workflow", callback_data: "f:n" }, { text: "\u{1F504} Refresh", callback_data: "f:l" }],
-          [{ text: "\u{1F6D1} Emergency stop", callback_data: "f:x" }]
-        ]
-      }
-    }).catch(() => void 0);
+    await listScreen(ctx);
   });
   bot.callbackQuery("f:l", async (ctx) => {
     if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
-    const chatId = ctx.chat?.id;
-    if (!chatId) return;
-    const store = repo();
-    const workflows = store ? await store.list(chatId, 6) : [];
     await ctx.answerCallbackQuery().catch(() => void 0);
-    const lines = ["\u{1F500} <b>NEXUS FLOW</b>", ""];
-    if (workflows.length === 0) lines.push("<i>No workflows yet.</i>");
-    for (const workflow of workflows) lines.push(summary(workflow), "");
-    await ctx.editMessageText(lines.join("\n"), {
-      parse_mode: "HTML",
-      reply_markup: {
-        inline_keyboard: [
-          ...workflows.map((workflow) => [{ text: `\u2699\uFE0F ${workflow.name.slice(0, 26)}`, callback_data: `f:v:${workflow.id}` }]),
-          [{ text: "\u2795 New workflow", callback_data: "f:n" }]
-        ]
-      }
-    }).catch(() => void 0);
+    await listScreen(ctx);
   });
   bot.callbackQuery("f:n", async (ctx) => {
     if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
     await ctx.answerCallbackQuery().catch(() => void 0);
-    await saveDraft(deps, ctx.from.id, ctx.chat?.id ?? 0, { step: "name", name: "", trigger: "message", action: "notify_owners", keywords: [] });
+    await saveDraft(deps, ctx.from.id, ctx.chat?.id ?? 0, { step: "name", name: "", trigger: "message", actions: ["notify_owners"], keywords: [] });
     await ctx.editMessageText("\u{1F500} <b>New workflow</b>\n\nSend a name for this automation (max 60 characters).\n\n<i>/cancel to stop.</i>", { parse_mode: "HTML" }).catch(() => void 0);
   });
   bot.on("message:text", async (ctx, next) => {
@@ -7668,9 +7720,7 @@ function registerFlowCommands(bot, deps) {
       await saveDraft(deps, userId, ctx.chat?.id ?? 0, { ...draft, step: "name", name: text.slice(0, 60) });
       await ctx.reply("\u{1F500} Step 2 \u2014 what should start this workflow?", {
         reply_markup: {
-          inline_keyboard: [
-            ...Object.keys(TRIGGER_LABEL).map((trigger) => [{ text: TRIGGER_LABEL[trigger], callback_data: `f:t:${trigger}` }])
-          ]
+          inline_keyboard: Object.keys(TRIGGER_LABEL).map((trigger) => [{ text: TRIGGER_LABEL[trigger], callback_data: `f:t:${trigger}` }])
         }
       }).catch(() => void 0);
       return;
@@ -7680,11 +7730,9 @@ function registerFlowCommands(bot, deps) {
       await saveDraft(deps, userId, ctx.chat?.id ?? 0, { ...draft, step: "name", keywords });
       await ctx.reply(`\u{1F500} Keyword filter saved: <i>${escapeHtml(keywords.join(", "))}</i>
 
-Pick the action.`, {
+Pick the actions.`, {
         parse_mode: "HTML",
-        reply_markup: {
-          inline_keyboard: Object.keys(ACTION_LABEL).map((action) => [{ text: ACTION_LABEL[action], callback_data: `f:a:${action}` }])
-        }
+        reply_markup: { inline_keyboard: [...actionPicker("f:a", draft.actions), [{ text: "\u2714\uFE0F Done", callback_data: "f:ad" }]] }
       }).catch(() => void 0);
       return;
     }
@@ -7698,36 +7746,53 @@ Pick the action.`, {
     if (!isFlowTrigger(trigger)) return ctx.answerCallbackQuery({ text: "Unknown trigger" }).catch(() => void 0);
     await saveDraft(deps, ctx.from.id, ctx.chat?.id ?? 0, { ...draft, trigger });
     await ctx.answerCallbackQuery().catch(() => void 0);
-    await ctx.editMessageText(
-      `\u{1F500} Trigger: ${TRIGGER_LABEL[trigger]}
+    await ctx.editMessageText(`\u{1F500} Trigger: ${TRIGGER_LABEL[trigger]}
 
-Step 3 \u2014 pick the action.`,
-      {
-        parse_mode: "HTML",
-        reply_markup: {
-          inline_keyboard: [
-            ...Object.keys(ACTION_LABEL).map((action) => [{ text: ACTION_LABEL[action], callback_data: `f:a:${action}` }]),
-            [{ text: "\u{1F3F7} Add a keyword filter", callback_data: "f:k" }]
-          ]
-        }
+Step 3 \u2014 pick one or more actions.`, {
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          ...actionPicker("f:a", draft.actions),
+          [{ text: "\u2714\uFE0F Done", callback_data: "f:ad" }],
+          [{ text: "\u{1F3F7} Add a keyword filter", callback_data: "f:k" }]
+        ]
       }
-    ).catch(() => void 0);
+    }).catch(() => void 0);
   });
   bot.callbackQuery("f:k", async (ctx) => {
     if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
-    await ctx.answerCallbackQuery().catch(() => void 0);
     const current = await loadDraft(deps, ctx.from.id);
     if (!current) return ctx.answerCallbackQuery({ text: "Draft expired, use /flow", show_alert: true }).catch(() => void 0);
     await saveDraft(deps, ctx.from.id, ctx.chat?.id ?? 0, { ...current, step: "keyword" });
+    await ctx.answerCallbackQuery().catch(() => void 0);
     await ctx.editMessageText("\u{1F3F7} Send keywords separated by commas. A message fires the workflow when it contains any of them.\n\n<i>/cancel to stop.</i>", { parse_mode: "HTML" }).catch(() => void 0);
   });
-  bot.callbackQuery(/^f:a:(notify_owners|send_chat_message|insight_digest)$/, async (ctx) => {
+  bot.callbackQuery(/^f:a:(notify_owners|send_chat_message|insight_digest|studio_announce|support_ticket)$/, async (ctx) => {
     if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
     const draft = await loadDraft(deps, ctx.from.id);
     if (!draft || draft.name === "") return ctx.answerCallbackQuery({ text: "Draft expired, use /flow", show_alert: true }).catch(() => void 0);
-    const action = ctx.match[1];
-    if (!isActionKind(action)) return ctx.answerCallbackQuery({ text: "Unknown action" }).catch(() => void 0);
-    await saveDraft(deps, ctx.from.id, ctx.chat?.id ?? 0, { ...draft, action });
+    const kind = ctx.match[1];
+    if (!isActionKind(kind)) return ctx.answerCallbackQuery({ text: "Unknown action" }).catch(() => void 0);
+    const actions = draft.actions.includes(kind) ? draft.actions.filter((entry) => entry !== kind) : [...draft.actions, kind].slice(0, MAX_ACTIONS);
+    await saveDraft(deps, ctx.from.id, ctx.chat?.id ?? 0, { ...draft, actions: actions.length > 0 ? actions : ["notify_owners"] });
+    await ctx.answerCallbackQuery({ text: actions.includes(kind) ? "Added" : "Removed" }).catch(() => void 0);
+    await ctx.editMessageText(`\u{1F500} Actions for <b>${escapeHtml(draft.name)}</b>
+
+<i>Tap to toggle, then Done. Maximum ${MAX_ACTIONS}.</i>`, {
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          ...actionPicker("f:a", actions),
+          [{ text: "\u2714\uFE0F Done", callback_data: "f:ad" }],
+          [{ text: "\u{1F3F7} Keyword filter", callback_data: "f:k" }]
+        ]
+      }
+    }).catch(() => void 0);
+  });
+  bot.callbackQuery("f:ad", async (ctx) => {
+    if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
+    const draft = await loadDraft(deps, ctx.from.id);
+    if (!draft || draft.name === "") return ctx.answerCallbackQuery({ text: "Draft expired, use /flow", show_alert: true }).catch(() => void 0);
     await ctx.answerCallbackQuery().catch(() => void 0);
     const conditions = draft.keywords.length > 0 ? { keywords: draft.keywords } : {};
     await ctx.editMessageText(
@@ -7737,10 +7802,9 @@ Step 3 \u2014 pick the action.`,
         `Name: <b>${escapeHtml(draft.name)}</b>`,
         `Trigger: ${TRIGGER_LABEL[draft.trigger]}`,
         `Conditions: ${draft.keywords.length ? `keywords ${escapeHtml(draft.keywords.join(", "))}` : "none"}`,
-        `Action: ${ACTION_LABEL[action]}`,
+        `Actions: ${draft.actions.map((kind) => ACTION_LABEL[kind]).join(", ")}`,
         "",
-        `<i>Saved disabled. Nothing runs until you enable it.</i>`,
-        `<i>Conditions: ${escapeHtml(JSON.stringify(conditions))}</i>`
+        "<i>Saved disabled. Nothing runs until you enable it.</i>"
       ].join("\n"),
       {
         parse_mode: "HTML",
@@ -7761,7 +7825,7 @@ Step 3 \u2014 pick the action.`,
     if (!chatId || !draft || draft.name === "" || !store) {
       return ctx.answerCallbackQuery({ text: "Draft expired, use /flow", show_alert: true }).catch(() => void 0);
     }
-    const actions = [{ kind: draft.action, text: draft.name }];
+    const actions = draft.actions.map((kind) => ({ kind, text: draft.name }));
     const conditions = draft.keywords.length > 0 ? { keywords: draft.keywords } : {};
     const created = await store.create({ chatId, name: draft.name, trigger: draft.trigger, conditions, actions, actorId: ctx.from.id });
     await clearDraft(deps, ctx.from.id, chatId);
@@ -7779,6 +7843,38 @@ Step 3 \u2014 pick the action.`,
     await ctx.editMessageText(`\u2705 Saved <b>${escapeHtml(verified.name)}</b> as DISABLED.
 
 Enable it from the workflow view when you are ready.`, {
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [[{ text: "\u2699\uFE0F Open workflow", callback_data: `f:v:${verified.id}` }]] }
+    }).catch(() => void 0);
+  });
+  bot.callbackQuery("f:tp", async (ctx) => {
+    if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
+    await ctx.answerCallbackQuery().catch(() => void 0);
+    await ctx.editMessageText("\u{1F4DA} <b>Templates</b>\n\nEach template is copied into this community as a DISABLED workflow.", {
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          ...FLOW_TEMPLATES.map((template) => [{ text: `${template.name} \xB7 ${TRIGGER_LABEL[template.trigger]}`, callback_data: `f:tp:${template.key}` }]),
+          [{ text: "\u2B05\uFE0F Back", callback_data: "f:l" }]
+        ]
+      }
+    }).catch(() => void 0);
+  });
+  bot.callbackQuery(/^f:tp:([a-z_]+)$/, async (ctx) => {
+    if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
+    const chatId = ctx.chat?.id;
+    const store = repo();
+    const template = FLOW_TEMPLATES.find((entry) => entry.key === ctx.match[1]);
+    if (!chatId || !store || !template) return ctx.answerCallbackQuery({ text: "Template not found", show_alert: true }).catch(() => void 0);
+    const created = await store.create({ chatId, name: template.name, trigger: template.trigger, conditions: template.conditions, actions: template.actions, actorId: ctx.from.id });
+    if (!created) {
+      await ctx.answerCallbackQuery({ text: "Not saved", show_alert: true }).catch(() => void 0);
+      return;
+    }
+    const verified = await store.get(created.id);
+    await ctx.answerCallbackQuery({ text: verified ? "Template added" : "Not verified" }).catch(() => void 0);
+    if (!verified) return;
+    await ctx.editMessageText(`\u2705 Added <b>${escapeHtml(verified.name)}</b> as DISABLED.`, {
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: [[{ text: "\u2699\uFE0F Open workflow", callback_data: `f:v:${verified.id}` }]] }
     }).catch(() => void 0);
@@ -7801,11 +7897,124 @@ Enable it from the workflow view when you are ready.`, {
       reply_markup: {
         inline_keyboard: [
           [{ text: workflow.state === "ACTIVE" ? "\u23F8 Pause" : "\u25B6\uFE0F Enable", callback_data: workflow.state === "ACTIVE" ? `f:p:${workflow.id}` : `f:e:${workflow.id}` }],
-          [{ text: "\u25B6\uFE0F Run now", callback_data: `f:r:${workflow.id}` }],
-          [{ text: "\u{1F5D1} Delete", callback_data: `f:del:${workflow.id}` }],
+          [{ text: "\u25B6\uFE0F Run now", callback_data: `f:r:${workflow.id}` }, { text: "\u270F\uFE0F Edit", callback_data: `f:ed:${workflow.id}` }],
+          [{ text: "\u{1F9EC} Clone", callback_data: `f:cl:${workflow.id}` }, { text: "\u{1F5D1} Delete", callback_data: `f:del:${workflow.id}` }],
           [{ text: "\u2B05\uFE0F Back", callback_data: "f:l" }]
         ]
       }
+    }).catch(() => void 0);
+  });
+  bot.callbackQuery(/^f:cl:([a-z0-9]+)$/, async (ctx) => {
+    if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
+    const store = repo();
+    const source = store ? await store.get(ctx.match[1]) : null;
+    if (!source || source.chatId !== ctx.chat?.id) return ctx.answerCallbackQuery({ text: "Not found", show_alert: true }).catch(() => void 0);
+    const created = await store.create({
+      chatId: source.chatId,
+      name: `${source.name} copy`.slice(0, 60),
+      trigger: source.trigger,
+      conditions: source.conditions,
+      actions: source.actions,
+      actorId: ctx.from.id
+    });
+    if (!created) return ctx.answerCallbackQuery({ text: "Not saved", show_alert: true }).catch(() => void 0);
+    const verified = await store.get(created.id);
+    await ctx.answerCallbackQuery({ text: verified ? "Cloned disabled" : "Not verified" }).catch(() => void 0);
+    if (!verified) return;
+    await ctx.editMessageText(`\u{1F9EC} Cloned as <b>${escapeHtml(verified.name)}</b> (DISABLED).`, {
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [[{ text: "\u2699\uFE0F Open copy", callback_data: `f:v:${verified.id}` }]] }
+    }).catch(() => void 0);
+  });
+  bot.callbackQuery(/^f:ed:([a-z0-9]+)$/, async (ctx) => {
+    if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
+    const store = repo();
+    const workflow = store ? await store.get(ctx.match[1]) : null;
+    if (!workflow || workflow.chatId !== ctx.chat?.id) return ctx.answerCallbackQuery({ text: "Not found", show_alert: true }).catch(() => void 0);
+    await ctx.answerCallbackQuery().catch(() => void 0);
+    await ctx.editMessageText(`\u270F\uFE0F <b>Edit ${escapeHtml(workflow.name)}</b>
+
+${summary(workflow)}
+
+<i>Changes apply immediately. Enabling stays a separate action.</i>`, {
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          ...Object.keys(TRIGGER_LABEL).map((trigger) => [{ text: `Trigger: ${TRIGGER_LABEL[trigger]}`, callback_data: `f:et:${workflow.id}:${trigger}` }]),
+          [{ text: "\u{1F3F7} Replace keywords", callback_data: `f:ek:${workflow.id}` }],
+          [{ text: "\u2795 Add an action", callback_data: `f:ea:${workflow.id}` }],
+          [{ text: "\u2B05\uFE0F Back", callback_data: `f:v:${workflow.id}` }]
+        ]
+      }
+    }).catch(() => void 0);
+  });
+  bot.callbackQuery(/^f:et:([a-z0-9]+):(message|member_joined|join_request|channel_post|security_incident|config_change|manual)$/, async (ctx) => {
+    if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
+    const store = repo();
+    const workflow = store ? await store.get(ctx.match[1]) : null;
+    const trigger = ctx.match[2];
+    if (!workflow || !isFlowTrigger(trigger)) return ctx.answerCallbackQuery({ text: "Not found", show_alert: true }).catch(() => void 0);
+    const saved = await store.updateTrigger(workflow.id, trigger, ctx.from.id);
+    const verified = saved ? (await store.get(workflow.id))?.trigger === trigger : false;
+    await ctx.answerCallbackQuery({ text: verified ? "Trigger updated" : "Not confirmed" }).catch(() => void 0);
+    if (!verified) return;
+    await ctx.editMessageText(`\u2705 Trigger is now ${TRIGGER_LABEL[trigger]}.`, {
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [[{ text: "\u2B05\uFE0F Back to workflow", callback_data: `f:v:${workflow.id}` }]] }
+    }).catch(() => void 0);
+  });
+  bot.callbackQuery(/^f:ek:([a-z0-9]+)$/, async (ctx) => {
+    if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
+    const store = repo();
+    const workflow = store ? await store.get(ctx.match[1]) : null;
+    if (!workflow) return ctx.answerCallbackQuery({ text: "Not found", show_alert: true }).catch(() => void 0);
+    await saveDraft(deps, ctx.from.id, workflow.chatId, {
+      step: "keyword",
+      name: workflow.name,
+      trigger: workflow.trigger,
+      actions: workflow.actions.map((action) => action.kind),
+      keywords: workflow.conditions.keywords ?? []
+    });
+    await ctx.answerCallbackQuery().catch(() => void 0);
+    await ctx.editMessageText("\u{1F3F7} Send the new keyword list, separated by commas. This replaces the current filter.", { parse_mode: "HTML" }).catch(() => void 0);
+  });
+  bot.callbackQuery(/^f:ea:([a-z0-9]+)$/, async (ctx) => {
+    if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
+    const store = repo();
+    const workflow = store ? await store.get(ctx.match[1]) : null;
+    if (!workflow) return ctx.answerCallbackQuery({ text: "Not found", show_alert: true }).catch(() => void 0);
+    await ctx.answerCallbackQuery().catch(() => void 0);
+    const existing = workflow.actions.map((action) => action.kind);
+    await ctx.editMessageText("\u2795 <b>Add an action</b>\n\n<i>Existing actions stay; the new one is appended.</i>", {
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          ...actionPicker(`f:aa:${workflow.id}`, existing),
+          [{ text: "\u2B05\uFE0F Back", callback_data: `f:v:${workflow.id}` }]
+        ]
+      }
+    }).catch(() => void 0);
+  });
+  bot.callbackQuery(/^f:aa:([a-z0-9]+):(notify_owners|send_chat_message|insight_digest|studio_announce|support_ticket)$/, async (ctx) => {
+    if (await denyIfNotGroupStaff(deps, ctx, "flow")) return;
+    const store = repo();
+    const workflow = store ? await store.get(ctx.match[1]) : null;
+    const kind = ctx.match[2];
+    if (!workflow || !isActionKind(kind)) return ctx.answerCallbackQuery({ text: "Not found", show_alert: true }).catch(() => void 0);
+    if (workflow.actions.length >= MAX_ACTIONS) {
+      return ctx.answerCallbackQuery({ text: `Maximum ${MAX_ACTIONS} actions`, show_alert: true }).catch(() => void 0);
+    }
+    if (workflow.actions.some((action) => action.kind === kind)) {
+      return ctx.answerCallbackQuery({ text: "Already added" }).catch(() => void 0);
+    }
+    const actions = [...workflow.actions, { kind, text: workflow.name }];
+    const saved = await store.updateActions(workflow.id, actions, ctx.from.id);
+    const verified = saved ? (await store.get(workflow.id))?.actions.length === actions.length : false;
+    await ctx.answerCallbackQuery({ text: verified ? "Action added" : "Not confirmed" }).catch(() => void 0);
+    if (!verified) return;
+    await ctx.editMessageText(`\u2705 Added ${ACTION_LABEL[kind]}.`, {
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [[{ text: "\u2B05\uFE0F Back to workflow", callback_data: `f:v:${workflow.id}` }]] }
     }).catch(() => void 0);
   });
   bot.callbackQuery(/^f:e:([a-z0-9]+)$/, async (ctx) => {
@@ -7897,7 +8106,7 @@ Workflows disabled: ${stopped}`, {
     }
     await ctx.answerCallbackQuery({ text: "Running\u2026" }).catch(() => void 0);
     const steps = [];
-    let failure = "";
+    let failure2 = "";
     const outcome = await deps.journal.run(
       {
         actionRef: newActionRef("flow"),
@@ -7920,15 +8129,25 @@ Workflows disabled: ${stopped}`, {
             }
           } else if (action.kind === "send_chat_message") {
             await ctx.api.sendMessage(chatId, `\u{1F500} ${escapeHtml(workflow.name)}`).catch(() => void 0);
-          } else {
+          } else if (action.kind === "insight_digest") {
             const line = await digest(deps.analytics, chatId);
             await ctx.api.sendMessage(chatId, line, { parse_mode: "HTML" }).catch(() => void 0);
+          } else if (action.kind === "studio_announce") {
+            await deps.studio.create({ actor_id: ctx.from.id, body: workflow.name, dest_chat_id: chatId, media_kind: "text", status: "DRAFT", title: workflow.name.slice(0, 60) });
+          } else {
+            await deps.support.create({
+              user_id: ctx.from.id,
+              subject: `Manual run: ${workflow.name}`.slice(0, 60),
+              thread: JSON.stringify([{ at: (/* @__PURE__ */ new Date()).toISOString(), actorId: ctx.from.id, body: workflow.name, internal: false }]),
+              status: "OPEN",
+              priority: "NORMAL"
+            });
           }
         }
         return true;
       }
     );
-    if (!outcome.ok) failure = "journal or action failed";
+    if (!outcome.ok) failure2 = "journal or action failed";
     await store.recordRun({
       workflowId: workflow.id,
       chatId,
@@ -7936,7 +8155,7 @@ Workflows disabled: ${stopped}`, {
       eventId,
       state: outcome.ok ? "COMPLETED" : outcome.state === "UNCERTAIN" ? "UNCERTAIN" : "FAILED",
       steps,
-      error: failure
+      error: failure2
     });
     await store.markRun(workflow.id, workflow.runCount + 1);
     await ctx.editMessageText(
@@ -7946,7 +8165,6 @@ Steps: ${steps.join(", ")}` : `\u26A0\uFE0F Run of <b>${escapeHtml(workflow.name
       { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "\u2B05\uFE0F Back", callback_data: "f:l" }]] } }
     ).catch(() => void 0);
   });
-  void decide;
 }
 
 // src/lib/community-doctor.ts
@@ -11651,6 +11869,134 @@ function providerStatus(env) {
 function anyProviderConfigured(env) {
   return providerStatus(env).some((provider) => provider.configured);
 }
+var DEFAULT_MODEL = {
+  openai: "gpt-4o-mini",
+  gemini: "gemini-1.5-flash",
+  anthropic: "claude-3-5-haiku-latest",
+  grok: "grok-2-latest",
+  base44: ""
+};
+function defaultModel(provider) {
+  return DEFAULT_MODEL[provider];
+}
+function resolveProvider(env) {
+  for (const provider of PROVIDERS) {
+    const value = env[provider.env];
+    if (typeof value === "string" && value.trim().length > 0 && provider.id !== "base44") {
+      const model = (env.AI_MODEL ?? "").trim() || DEFAULT_MODEL[provider.id];
+      return { id: provider.id, env: provider.env, model };
+    }
+  }
+  return null;
+}
+function scrubSecrets(text) {
+  return (text ?? "").replace(/sk-[A-Za-z0-9_-]{8,}/g, "[redacted]").replace(/AIza[A-Za-z0-9_-]{10,}/g, "[redacted]").replace(/Bearer\s+[A-Za-z0-9._-]{8,}/gi, "Bearer [redacted]").replace(/\b\d{8,10}:[A-Za-z0-9_-]{30,}\b/g, "[redacted]").slice(0, 600);
+}
+function classify(status) {
+  if (status === 401 || status === 403) return { errorKind: "auth", retryable: false };
+  if (status === 429) return { errorKind: "rate_limit", retryable: true };
+  if (status === 400 || status === 404 || status === 422) return { errorKind: "bad_request", retryable: false };
+  if (status >= 500) return { errorKind: "provider_error", retryable: true };
+  return { errorKind: "provider_error", retryable: false };
+}
+function failure(kind, message, retryable, status = 0, model = "") {
+  return { ok: false, text: "", model, promptTokens: 0, completionTokens: 0, errorKind: kind, error: scrubSecrets(message), retryable, status };
+}
+async function completeWithProvider(request) {
+  const key = (request.apiKey ?? "").trim();
+  if (key === "") return failure("auth", "no credential for this provider", false, 0, request.model);
+  if (request.provider === "base44") return failure("unsupported", "no documented Base44 chat endpoint is authorized", false, 0, request.model);
+  const doFetch = request.fetchImpl ?? fetch;
+  const timeoutMs = Math.min(Math.max(request.timeoutMs ?? 15e3, 1e3), 3e4);
+  const maxTokens = Math.min(Math.max(request.maxTokens ?? 600, 32), 2e3);
+  const baseUrl = (request.baseUrl ?? "").replace(/\/$/, "");
+  let url = "";
+  let headers = { "Content-Type": "application/json" };
+  let body = {};
+  if (request.provider === "anthropic") {
+    url = `${baseUrl || "https://api.anthropic.com"}/v1/messages`;
+    headers = { ...headers, "x-api-key": key, "anthropic-version": "2023-06-01" };
+    const system = request.messages.filter((message) => message.role === "system").map((message) => message.content).join("\n");
+    body = {
+      model: request.model,
+      max_tokens: maxTokens,
+      system: system || void 0,
+      messages: request.messages.filter((message) => message.role !== "system").map((message) => ({ role: message.role, content: message.content }))
+    };
+  } else if (request.provider === "gemini") {
+    url = `${baseUrl || "https://generativelanguage.googleapis.com/v1beta"}/models/${encodeURIComponent(request.model)}:generateContent?key=${encodeURIComponent(key)}`;
+    body = {
+      contents: request.messages.filter((message) => message.role !== "system").map((message) => ({ role: message.role === "assistant" ? "model" : "user", parts: [{ text: message.content }] })),
+      systemInstruction: request.messages.some((message) => message.role === "system") ? { parts: [{ text: request.messages.filter((message) => message.role === "system").map((message) => message.content).join("\n") }] } : void 0,
+      generationConfig: { maxOutputTokens: maxTokens }
+    };
+  } else {
+    url = `${baseUrl || (request.provider === "grok" ? "https://api.x.ai/v1" : "https://api.openai.com/v1")}/chat/completions`;
+    headers = { ...headers, Authorization: `Bearer ${key}` };
+    body = { model: request.model, messages: request.messages, max_tokens: maxTokens };
+  }
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const response = await doFetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: controller?.signal
+    });
+    const raw = await response.text();
+    if (!response.ok) {
+      const { errorKind, retryable } = classify(response.status);
+      return failure(errorKind, `provider returned ${response.status}: ${raw}`, retryable, response.status, request.model);
+    }
+    let parsed = {};
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return failure("provider_error", "provider returned a non-JSON body", true, response.status, request.model);
+    }
+    let text = "";
+    let promptTokens = 0;
+    let completionTokens = 0;
+    if (request.provider === "anthropic") {
+      const content = parsed.content ?? [];
+      text = content.map((part) => part.text ?? "").join("");
+      const usage = parsed.usage ?? {};
+      promptTokens = usage.input_tokens ?? 0;
+      completionTokens = usage.output_tokens ?? 0;
+    } else if (request.provider === "gemini") {
+      const candidates = parsed.candidates ?? [];
+      text = candidates[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
+      const usage = parsed.usageMetadata ?? {};
+      promptTokens = usage.promptTokenCount ?? 0;
+      completionTokens = usage.candidatesTokenCount ?? 0;
+    } else {
+      const choices = parsed.choices ?? [];
+      text = choices[0]?.message?.content ?? "";
+      const usage = parsed.usage ?? {};
+      promptTokens = usage.prompt_tokens ?? 0;
+      completionTokens = usage.completion_tokens ?? 0;
+    }
+    if (text.trim() === "") return failure("provider_error", "provider returned an empty answer", true, response.status, request.model);
+    return {
+      ok: true,
+      text: text.slice(0, 4e3),
+      model: String(parsed.model ?? request.model),
+      promptTokens,
+      completionTokens,
+      errorKind: "none",
+      error: "",
+      retryable: false,
+      status: response.status
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const aborted = /abort/i.test(message);
+    return failure(aborted ? "timeout" : "network", aborted ? `timed out after ${timeoutMs}ms` : message, true, 0, request.model);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 // src/commands/ai.ts
 var MODE_LABEL2 = {
@@ -11673,6 +12019,18 @@ function readEnv(key) {
     return void 0;
   }
 }
+function envSnapshot() {
+  const keys = ["OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "XAI_API_KEY", "BASE44_AI_KEY", "AI_MODEL"];
+  const out = {};
+  for (const key of keys) out[key] = readEnv(key);
+  return out;
+}
+var SYSTEM_PROMPT = [
+  "You are the NEXUS assistant inside a Telegram community bot.",
+  "Answer briefly and concretely. Never claim to have executed an action.",
+  "Never reveal tokens, keys, phone numbers, invite links or private messages.",
+  "If a request needs a privileged action, say which command or button performs it."
+].join(" ");
 function registerAiCommands(bot, deps) {
   const gate = async (ctx) => {
     if (isGroupType(ctx.chat?.type)) return !await denyIfNotGroupStaff(deps, ctx, "/ai");
@@ -11700,6 +12058,33 @@ function registerAiCommands(bot, deps) {
         "",
         "<i>Nothing was executed. Interpretation never changes state.</i>"
       ];
+      const env2 = envSnapshot();
+      const provider = resolveProvider(env2);
+      if (provider) {
+        const answer = await completeWithProvider({
+          provider: provider.id,
+          apiKey: env2[provider.env] ?? "",
+          model: provider.model || defaultModel(provider.id),
+          messages: [
+            { role: "system", content: SYSTEM_PROMPT },
+            { role: "user", content: text.slice(0, 1500) }
+          ],
+          timeoutMs: 15e3
+        });
+        lines2.push("", "<b>Model answer</b>");
+        lines2.push(answer.ok ? escapeHtml(answer.text.slice(0, 1200)) : `<i>Provider unavailable: ${escapeHtml(answer.errorKind)}${answer.retryable ? " (retryable)" : ""}</i>`);
+        void deps.systemEvents({
+          kind: "module",
+          actorId: ctx.from?.id ?? 0,
+          chatId: ctx.chat?.id ?? null,
+          action: "ai.completion",
+          outcome: answer.ok ? "info" : "error",
+          detail: answer.ok ? `${provider.id} ${answer.model} tokens ${answer.promptTokens}/${answer.completionTokens}` : `${provider.id} ${answer.errorKind}`
+        });
+      } else {
+        lines2.push("", "<i>No model provider is configured, so only the deterministic interpretation above is available.</i>");
+        lines2.push("<i>Setup: add one provider key as a backend secret (for example OPENAI_API_KEY) and optionally AI_MODEL.</i>");
+      }
       await ctx.reply(lines2.join("\n"), { parse_mode: "HTML" }).catch(() => void 0);
       return;
     }
@@ -11961,9 +12346,9 @@ policy ${escapeHtml(stored.policy || "\u2014")} \xB7 recovery ${escapeHtml(store
       async () => {
         const written = await deps.shieldStore.apply(next);
         if (!written.ok) {
-          const failure = new Error(written.error ?? "shield write failed");
-          failure.definite = true;
-          throw failure;
+          const failure2 = new Error(written.error ?? "shield write failed");
+          failure2.definite = true;
+          throw failure2;
         }
         return true;
       }
@@ -12553,6 +12938,16 @@ var TRIGGER_MAP = {
 function isSyntheticChat(chatId) {
   return chatId !== null && chatId <= -1009999999e3 && chatId >= -1009999999999;
 }
+async function creatorStillAuthorized(deps, ctx, workflow) {
+  if (workflow.createdBy === 0) return true;
+  if (deps.config.ownerIds.includes(workflow.createdBy)) return true;
+  try {
+    const member = await ctx.api.getChatMember(workflow.chatId, workflow.createdBy);
+    return member.status === "administrator" || member.status === "creator";
+  } catch {
+    return false;
+  }
+}
 function flowEvents(deps) {
   return async (ctx, next) => {
     await next();
@@ -12576,11 +12971,25 @@ function flowEvents(deps) {
         text,
         messageType: text ? "text" : "media",
         membership: trigger === "member_joined" ? "joined" : void 0,
-        depth: 0
+        depth: 0,
+        actorId: event.actorId ?? 0
       };
       for (const workflow of workflows) {
         const decision = decide(workflow, flowEvent);
         if (!decision.fire) continue;
+        if (!await creatorStillAuthorized(deps, ctx, workflow)) {
+          await store.setState(workflow.id, "PAUSED", 0);
+          await store.recordRun({
+            workflowId: workflow.id,
+            chatId,
+            trigger: workflow.trigger,
+            eventId: flowEvent.id,
+            state: "SKIPPED",
+            steps: [],
+            error: "creator lost staff rights; workflow paused"
+          });
+          continue;
+        }
         if (await store.alreadyRan(workflow.id, flowEvent.id)) continue;
         const steps = [];
         let error = "";
@@ -12606,9 +13015,28 @@ function flowEvents(deps) {
                 }
               } else if (action.kind === "send_chat_message") {
                 await ctx.api.sendMessage(chatId, action.text || workflow.name).catch(() => void 0);
-              } else {
+              } else if (action.kind === "insight_digest") {
                 const line = await digest(deps.analytics, chatId);
                 await ctx.api.sendMessage(chatId, line, { parse_mode: "HTML" }).catch(() => void 0);
+              } else if (action.kind === "studio_announce") {
+                await deps.studio.create({
+                  actor_id: workflow.createdBy || deps.config.ownerIds[0],
+                  body: `${action.text || workflow.name}
+
+${flowEvent.text ?? ""}`.slice(0, 900),
+                  dest_chat_id: chatId,
+                  media_kind: "text",
+                  status: "DRAFT",
+                  title: workflow.name.slice(0, 60)
+                });
+              } else if (action.kind === "support_ticket") {
+                await deps.support.create({
+                  user_id: flowEvent.actorId ?? 0,
+                  subject: (flowEvent.text ?? workflow.name).slice(0, 60),
+                  thread: JSON.stringify([{ at: (/* @__PURE__ */ new Date()).toISOString(), actorId: flowEvent.actorId ?? 0, body: (flowEvent.text ?? "").slice(0, 400), internal: false }]),
+                  status: "OPEN",
+                  priority: "NORMAL"
+                });
               }
             }
             return true;

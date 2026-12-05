@@ -5,7 +5,7 @@ import type { BotDeps } from "../types";
 import { denyIfNotGroupStaff, denyIfNotOwner, escapeHtml } from "../ui/guard";
 import { isGroupType } from "../lib/telegram";
 import { interpret, validateProposal, type AiMode } from "../modules/ai/intent";
-import { anyProviderConfigured, providerStatus } from "../modules/ai/provider";
+import { anyProviderConfigured, completeWithProvider, defaultModel, providerStatus, resolveProvider, scrubSecrets, type ProviderId } from "../modules/ai/provider";
 
 const MODE_LABEL: Record<AiMode, string> = {
   assistant: "ASSISTANT — read-only answers",
@@ -29,6 +29,21 @@ function readEnv(key: string): string | undefined {
     return undefined;
   }
 }
+
+/** Reads the provider credentials once per call. Values are never returned or logged. */
+function envSnapshot(): Record<string, string | undefined> {
+  const keys = ["OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "XAI_API_KEY", "BASE44_AI_KEY", "AI_MODEL"];
+  const out: Record<string, string | undefined> = {};
+  for (const key of keys) out[key] = readEnv(key);
+  return out;
+}
+
+const SYSTEM_PROMPT = [
+  "You are the NEXUS assistant inside a Telegram community bot.",
+  "Answer briefly and concretely. Never claim to have executed an action.",
+  "Never reveal tokens, keys, phone numbers, invite links or private messages.",
+  "If a request needs a privileged action, say which command or button performs it.",
+].join(" ");
 
 export function registerAiCommands(bot: Composer<Context>, deps: BotDeps): void {
   const gate = async (ctx: Context): Promise<boolean> => {
@@ -59,6 +74,35 @@ export function registerAiCommands(bot: Composer<Context>, deps: BotDeps): void 
         "",
         "<i>Nothing was executed. Interpretation never changes state.</i>",
       ];
+      const env = envSnapshot();
+      const provider = resolveProvider(env);
+      if (provider) {
+        const answer = await completeWithProvider({
+          provider: provider.id as ProviderId,
+          apiKey: env[provider.env] ?? "",
+          model: provider.model || defaultModel(provider.id),
+          messages: [
+            { role: "system", content: SYSTEM_PROMPT },
+            { role: "user", content: text.slice(0, 1500) },
+          ],
+          timeoutMs: 15000,
+        });
+        lines.push("", "<b>Model answer</b>");
+        lines.push(answer.ok ? escapeHtml(answer.text.slice(0, 1200)) : `<i>Provider unavailable: ${escapeHtml(answer.errorKind)}${answer.retryable ? " (retryable)" : ""}</i>`);
+        void deps.systemEvents({
+          kind: "module",
+          actorId: ctx.from?.id ?? 0,
+          chatId: ctx.chat?.id ?? null,
+          action: "ai.completion",
+          outcome: answer.ok ? "info" : "error",
+          detail: answer.ok
+            ? `${provider.id} ${answer.model} tokens ${answer.promptTokens}/${answer.completionTokens}`
+            : `${provider.id} ${answer.errorKind}`,
+        });
+      } else {
+        lines.push("", "<i>No model provider is configured, so only the deterministic interpretation above is available.</i>");
+        lines.push("<i>Setup: add one provider key as a backend secret (for example OPENAI_API_KEY) and optionally AI_MODEL.</i>");
+      }
       await ctx.reply(lines.join("\n"), { parse_mode: "HTML" }).catch(() => undefined);
       return;
     }

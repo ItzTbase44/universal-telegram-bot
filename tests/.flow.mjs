@@ -9,7 +9,7 @@ var TRIGGERS = [
   "config_change",
   "manual"
 ];
-var ACTION_KINDS = ["notify_owners", "send_chat_message", "insight_digest"];
+var ACTION_KINDS = ["notify_owners", "send_chat_message", "insight_digest", "studio_announce", "support_ticket"];
 function isFlowTrigger(value) {
   return typeof value === "string" && TRIGGERS.includes(value);
 }
@@ -69,7 +69,8 @@ function mapWorkflow(record) {
     runCount: Number(record.run_count ?? 0),
     lastRunAt: String(record.last_run_at ?? ""),
     error: String(record.error ?? ""),
-    createdAt: String(record.created_date ?? "")
+    createdAt: String(record.created_date ?? ""),
+    createdBy: Number(record.created_by ?? 0)
   };
 }
 function matchesConditions(workflow, event) {
@@ -154,6 +155,22 @@ var FlowRepository = class {
   async setState(id, state, actorId) {
     try {
       await this.client.update(id, { state, enabled: state === "ACTIVE", updated_by: actorId });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  async updateTrigger(id, trigger, actorId) {
+    try {
+      await this.client.update(id, { trigger, updated_by: actorId });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  async updateActions(id, actions, actorId) {
+    try {
+      await this.client.update(id, { actions: JSON.stringify(actions.slice(0, 3)), updated_by: actorId });
       return true;
     } catch {
       return false;

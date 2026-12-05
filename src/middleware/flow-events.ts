@@ -24,6 +24,22 @@ function isSyntheticChat(chatId: number | null): boolean {
   return chatId !== null && chatId <= -1009999999000 && chatId >= -1009999999999;
 }
 
+/**
+ * Authorization is re-checked at execution time, not at creation time. A workflow created by an
+ * administrator must stop firing the moment that person loses their rights; owners bypass the check.
+ */
+async function creatorStillAuthorized(deps: BotDeps, ctx: Parameters<MiddlewareFn>[0], workflow: { createdBy: number; chatId: number }): Promise<boolean> {
+  if (workflow.createdBy === 0) return true;
+  if (deps.config.ownerIds.includes(workflow.createdBy)) return true;
+  try {
+    const member = await ctx.api.getChatMember(workflow.chatId, workflow.createdBy);
+    return member.status === "administrator" || member.status === "creator";
+  } catch {
+    // An unverifiable permission must not authorize an automated action.
+    return false;
+  }
+}
+
 export function flowEvents(deps: BotDeps): MiddlewareFn {
   return async (ctx, next) => {
     await next();
@@ -48,10 +64,19 @@ export function flowEvents(deps: BotDeps): MiddlewareFn {
         messageType: text ? "text" : "media",
         membership: trigger === "member_joined" ? "joined" : undefined,
         depth: 0,
+        actorId: event.actorId ?? 0,
       };
       for (const workflow of workflows) {
         const decision = decide(workflow, flowEvent);
         if (!decision.fire) continue;
+        if (!(await creatorStillAuthorized(deps, ctx, workflow))) {
+          await store.setState(workflow.id, "PAUSED", 0);
+          await store.recordRun({
+            workflowId: workflow.id, chatId, trigger: workflow.trigger, eventId: flowEvent.id,
+            state: "SKIPPED", steps: [], error: "creator lost staff rights; workflow paused",
+          });
+          continue;
+        }
         if (await store.alreadyRan(workflow.id, flowEvent.id)) continue;
         const steps: string[] = [];
         let error = "";
@@ -77,9 +102,28 @@ export function flowEvents(deps: BotDeps): MiddlewareFn {
                 }
               } else if (action.kind === "send_chat_message") {
                 await ctx.api.sendMessage(chatId, action.text || workflow.name).catch(() => undefined);
-              } else {
+              } else if (action.kind === "insight_digest") {
                 const line = await digest(deps.analytics, chatId);
                 await ctx.api.sendMessage(chatId, line, { parse_mode: "HTML" }).catch(() => undefined);
+              } else if (action.kind === "studio_announce") {
+                // Cross-engine: a Studio draft is created, never published automatically.
+                await deps.studio.create({
+                  actor_id: workflow.createdBy || deps.config.ownerIds[0],
+                  body: `${action.text || workflow.name}\n\n${flowEvent.text ?? ""}`.slice(0, 900),
+                  dest_chat_id: chatId,
+                  media_kind: "text",
+                  status: "DRAFT",
+                  title: workflow.name.slice(0, 60),
+                });
+              } else if (action.kind === "support_ticket") {
+                // Cross-engine: a real ticket is opened for the member who triggered the workflow.
+                await deps.support.create({
+                  user_id: flowEvent.actorId ?? 0,
+                  subject: (flowEvent.text ?? workflow.name).slice(0, 60),
+                  thread: JSON.stringify([{ at: new Date().toISOString(), actorId: flowEvent.actorId ?? 0, body: (flowEvent.text ?? "").slice(0, 400), internal: false }]),
+                  status: "OPEN",
+                  priority: "NORMAL",
+                });
               }
             }
             return true;

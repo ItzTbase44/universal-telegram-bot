@@ -138,10 +138,12 @@ check("failed create returns null", (await brokenFlow.create({ chatId: -100, nam
 check("failed state write returns false", (await brokenFlow.setState("x", "ACTIVE", 1)) === false);
 
 console.log("flow draft state");
-const decoded = decodeDraft({ id: "d1", step: "keyword", name: "Watch", trigger: "message", action: "insight_digest", keywords: "a,b" });
+const decoded = decodeDraft({ id: "d1", step: "keyword", name: "Watch", trigger: "message", action: "insight_digest,studio_announce", keywords: "a,b" });
 check("draft decodes", decoded && decoded.name === "Watch" && decoded.step === "keyword");
 check("draft keeps the trigger", decoded.trigger === "message");
-check("draft keeps the action", decoded.action === "insight_digest");
+check("draft keeps the actions", decoded.actions.length === 2 && decoded.actions[0] === "insight_digest");
+check("draft caps at three actions", decodeDraft({ id: "d3", step: "name", name: "x", action: "notify_owners,send_chat_message,insight_digest,studio_announce" }).actions.length === 3);
+check("draft defaults to one action", decodeDraft({ id: "d4", step: "name", name: "x" }).actions.length === 1);
 check("draft survives junk", decodeDraft({ id: "d2", step: "saved" }) === null);
 check("missing draft is null", decodeDraft(null) === null);
 check("keywords split", decoded.keywords.length === 2);

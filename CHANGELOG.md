@@ -1,3 +1,15 @@
+## 0.8.0
+
+- T-022 Smart Shield persistence: new TelegramShieldState entity, one row per community, holding
+  level, previous level, evidence, incident reference, actor, policy, since, expiry and recovery
+  status. Expiry is computed on read, so an expired shield reads NORMAL with its expiry recorded
+  rather than pretending it was never raised. /guard now shows the stored shield and offers a
+  shield console; every transition is journalled (shield.transition) with a read-back check.
+- NEXUS STUDIO first vertical workflow: /studio compose, preview, confirm, publish, journal
+  (studio.publish), history. Drafts persist in TelegramStudioPost before any Telegram call, so an
+  uncertain publish is recorded as UNCERTAIN and never retried automatically. Discard is explicit.
+- New entities: TelegramShieldState, TelegramStudioPost (both additive).
+
 ## 0.7.9
 
 - Eleven-role RBAC (src/lib/rbac.ts): SUPER_OWNER, GLOBAL_OWNER, GLOBAL_ADMIN, SECURITY_ADMIN,

@@ -46,6 +46,7 @@ export const COMMAND_REGISTRY: CommandSpec[] = [
   c("grantpremium", ["owner"], "Grant lifetime premium", "লাইফটাইম প্রিমিয়াম দিন", "منح بريميوم دائم"),
   c("revokepremium", ["owner"], "Revoke premium", "প্রিমিয়াম বাতিল", "إلغاء بريميوم"),
   c("setrole", ["owner"], "Assign a platform role", "প্ল্যাটফর্ম ভূমিকা দিন", "تعيين دور المنصة"),
+  c("studio", ["owner"], "Compose and publish a post", "পোস্ট লিখুন ও প্রকাশ করুন", "كتابة منشور ونشره"),
   c("roles", ["owner"], "Role matrix", "রোল ম্যাট্রিক্স", "مصفوفة الأدوار"),
   c("relay", ["groupAdmin", "owner"], "Auto forwarding control center", "অটো ফরওয়ার্ডিং কেন্দ্র", "مركز التحويل التلقائي"),
   c("guard", ["groupAdmin"], "Security center", "নিরাপত্তা কেন্দ্র", "مركز الأمان"),

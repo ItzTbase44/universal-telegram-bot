@@ -48,3 +48,12 @@ Eleven-role RBAC live: /roles matrix, /setrole journalled with read-back (live-v
 COMPLETED for a non-root user, refused with no journal row for a permanent root). Canonical fixture
 builders with validateUpdate/assertValidUpdate close the T-002 fixture defect class.
 Next: Smart Shield persistence (T-006), invite-link encryption decision, then STUDIO/VAULT/SUPPORT.
+
+## 0.8.0 (2026-12-05)
+
+Hash 4fafc800220ffb22, bundle 326,447 bytes, 1180 tests / 34 suites, typecheck clean.
+T-022 closed with live evidence: TelegramShieldState persisted ELEVATED for adda group (previous empty,
+recovery armed, expiry stamped) and shield.transition COMPLETED in the journal; reset to NORMAL after
+verification with previous_level ELEVATED retained. NEXUS STUDIO vertical workflow shipped:
+/studio compose -> preview -> confirm -> publish -> journal -> history over TelegramStudioPost.
+Next: SUPPORT, VAULT, then INSIGHT/FLOW; invite-link encryption still needs a key decision.

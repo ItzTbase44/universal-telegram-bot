@@ -46,3 +46,18 @@ the missing bot_command entity is caught before it can be read as a bot defect.
 
 Acceptance: persistent state (level, previous, since, expires, actor, policy, incident), transition
 history, expiry handling, /guard surface showing real state.
+
+
+## T-022 Smart Shield persistence — DONE (0.8.0)
+
+Acceptance: level/previous/evidence/actor/policy/since/expiry/recovery persisted per community;
+expiry computed on read; /guard console transition journalled with read-back; live row verified.
+
+## T-023 NEXUS STUDIO vertical workflow — DONE (0.8.0)
+
+Acceptance: draft persisted before the Telegram call, preview, explicit confirm, journal
+studio.publish, history; UNCERTAIN recorded and never auto-retried. Live: /studio menu responds.
+Note: a real publish was NOT performed (irreversible) — pending an authorized channel post.
+
+## T-024 SUPPORT tickets — OPEN (next)
+## T-025 VAULT file manager — OPEN (next)

@@ -5,6 +5,9 @@ import { createClientFromRequest } from "@base44/sdk";
 import { MembershipEvidence } from "../modules/guard/evidence";
 import type { EvidenceClient } from "../modules/guard/evidence";
 import { SecurityModeStore } from "../modules/guard/mode";
+import { ShieldStore } from "../lib/shield-store";
+import type { ShieldClient } from "../lib/shield-store";
+import type { StudioClient } from "../lib/studio";
 import { JoinRequestStore } from "../lib/gate";
 import type { GateClient } from "../lib/gate";
 import { createBot } from "../bot";
@@ -95,6 +98,8 @@ const deps: BotDeps = {
   build: BUILD_INFO,
   groups: null as unknown as GroupRepository,
   journal: null as unknown as BotDeps["journal"],
+  shieldStore: null as unknown as BotDeps["shieldStore"],
+  studio: null as unknown as BotDeps["studio"],
   topics: null as unknown as BotDeps["topics"],
   commandSync: null as unknown as BotDeps["commandSync"],
   templateStore: null as unknown as BotDeps["templateStore"],
@@ -150,6 +155,8 @@ function bindRequestEntities(request: Request): void {
   deps.forwardEvents = new ForwardEventRepository(
     entities.TelegramForwardEvent as unknown as ForwardEventClient,
   );
+  deps.shieldStore = new ShieldStore(entities.TelegramShieldState as unknown as ShieldClient);
+  deps.studio = entities.TelegramStudioPost as unknown as StudioClient;
   deps.users = new UserRepository(entities.TelegramUser as unknown as UserClient);
   deps.channels = new ChannelRepository(
     entities.TelegramChannel as unknown as ChannelStoreClient,

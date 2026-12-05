@@ -81,7 +81,8 @@ var scopes_default = {
     "grantpremium",
     "revokepremium",
     "roles",
-    "setrole"
+    "setrole",
+    "studio"
   ]
 };
 
@@ -96,6 +97,7 @@ var DESCRIPTIONS = {
   premium: "Show your entitlements",
   grantpremium: "Grant lifetime premium",
   revokepremium: "Revoke premium",
+  studio: "Compose, preview and publish a post",
   roles: "Role matrix",
   setrole: "Assign a platform role to a registered user",
   ai: "AI interpretation and proposals",

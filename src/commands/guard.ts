@@ -5,6 +5,8 @@
 import type { Composer, Context } from "grammy/web";
 import type { BotDeps } from "../types";
 import { denyIfNotGroupStaff, escapeHtml } from "../ui/guard";
+import { effectiveLevel, isExpired, transitionShield } from "../lib/shield-store";
+import { newActionRef } from "../lib/journal";
 import { isGroupType } from "../lib/telegram";
 import { DEFAULT_RAID_THRESHOLDS } from "../modules/guard/raid";
 import { decideShield } from "../modules/guard/shield";
@@ -43,6 +45,8 @@ export function registerGuardCommands(bot: Composer<Context>, deps: BotDeps): vo
     ]);
 
     const shield = decideShield({ raid: { level: "none", joinsInWindow: evidence.joins.length, perMinute: 0, reason: "" }, spamHits: 0, floodHits: 0 });
+    const storedShield = await deps.shieldStore.get(chatId);
+    const shieldLevel = effectiveLevel(storedShield, Date.now());
     const evidenceLine =
       evidence.status === "ok"
         ? `${evidence.joins.length} joins in the last ${DEFAULT_RAID_THRESHOLDS.windowSeconds}s · ${evidence.sampled} records sampled`
@@ -54,7 +58,11 @@ export function registerGuardCommands(bot: Composer<Context>, deps: BotDeps): vo
       "🛡 <b>NEXUS GUARD</b>",
       "",
       `<b>Mode</b> ${MODE_LABEL[mode]} — <i>${escapeHtml(modeDescription(mode))}</i>`,
-      `<b>Shield</b> ${shield.mode}`,
+      `<b>Smart Shield</b> ${shieldLevel}${storedShield?.previousLevel ? ` <i>(from ${storedShield.previousLevel})</i>` : ""}`,
+      storedShield && isExpired(storedShield, Date.now()) ? "<i>the stored shield expired and now reads NORMAL</i>" : "",
+      storedShield?.evidence ? `<i>${escapeHtml(storedShield.evidence)}</i>` : "<i>no shield transition recorded</i>",
+      storedShield?.expiresAt ? `expires ${escapeHtml(storedShield.expiresAt)}` : "",
+      `assessed by the raid engine: ${shield.mode}`,
       "",
       "<b>Anti-raid</b>",
       `window ${DEFAULT_RAID_THRESHOLDS.windowSeconds}s · elevated at ${DEFAULT_RAID_THRESHOLDS.elevatedJoins} · critical at ${DEFAULT_RAID_THRESHOLDS.criticalJoins}`,
@@ -71,10 +79,90 @@ export function registerGuardCommands(bot: Composer<Context>, deps: BotDeps): vo
       reply_markup: {
         inline_keyboard: [
           [{ text: "⚙️ Security mode", callback_data: "g:m" }],
+          [{ text: "🛡 Smart Shield", callback_data: "g:sh" }],
           [{ text: "📜 Incidents", callback_data: "g:i" }],
         ],
       },
     }).catch(() => undefined);
+  });
+
+  bot.callbackQuery("g:sh", async (ctx) => {
+    const chatId = ctx.chat?.id ?? ctx.callbackQuery.message?.chat.id;
+    if (!chatId || !isGroupType(ctx.callbackQuery.message?.chat.type)) return ctx.answerCallbackQuery({ text: "Group only" }).catch(() => undefined);
+    if (await denyIfNotGroupStaff(deps, ctx, "smart shield")) return;
+    const stored = await deps.shieldStore.get(chatId);
+    const level = effectiveLevel(stored, Date.now());
+    await ctx.answerCallbackQuery().catch(() => undefined);
+    await ctx.editMessageText(
+      `🛡 <b>Smart Shield</b> — now ${level}\n\n` +
+        (stored
+          ? `previous ${stored.previousLevel ?? "—"} · since ${escapeHtml(stored.since)}\n` +
+            `policy ${escapeHtml(stored.policy || "—")} · recovery ${escapeHtml(stored.recoveryStatus || "—")}\n` +
+            (stored.evidence ? `<i>${escapeHtml(stored.evidence)}</i>` : "")
+          : "<i>No transition stored yet.</i>") +
+        "\n\n<i>Raising the shield records evidence and changes assessment posture. It does not punish anyone.</i>",
+      {
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [
+            ...(["NORMAL", "ELEVATED", "CRITICAL", "CUSTOM"] as const).map((l) => [
+              { text: l === level ? `• ${l}` : l, callback_data: `g:sh:${l}` },
+            ]),
+            [{ text: "⬅️ Back", callback_data: "g:o" }],
+          ],
+        },
+      },
+    ).catch(() => undefined);
+  });
+
+  bot.callbackQuery(/^g:sh:(NORMAL|ELEVATED|CRITICAL|CUSTOM)$/, async (ctx) => {
+    const chatId = ctx.chat?.id ?? ctx.callbackQuery.message?.chat.id;
+    if (!chatId || !isGroupType(ctx.callbackQuery.message?.chat.type)) return ctx.answerCallbackQuery({ text: "Group only" }).catch(() => undefined);
+    if (await denyIfNotGroupStaff(deps, ctx, "smart shield")) return;
+    const level = ctx.match[1] as "NORMAL" | "ELEVATED" | "CRITICAL" | "CUSTOM";
+    const current = await deps.shieldStore.get(chatId);
+    const next = transitionShield(current, {
+      level,
+      evidence: `set by ${ctx.from.id} from the guard console`,
+      policy: "manual",
+      actorId: ctx.from.id,
+      ttlMinutes: level === "NORMAL" ? 0 : 60,
+    });
+    next.chatId = chatId;
+    const outcome = await deps.journal.run(
+      {
+        actionRef: newActionRef("g"),
+        updateId: Number(ctx.update.update_id ?? 0),
+        actorId: ctx.from.id,
+        chatId,
+        engine: "guard",
+        actionType: "shield.transition",
+        args: { from: current?.level ?? "NORMAL", to: level },
+        risk: "material",
+        authStatus: "group_staff",
+        idempotencyKey: `shield:${chatId}:${level}:${next.since}`,
+      },
+      async () => {
+        const written = await deps.shieldStore.apply(next);
+        if (!written.ok) {
+          const failure = new Error(written.error ?? "shield write failed");
+          (failure as Error & { definite?: boolean }).definite = true;
+          throw failure;
+        }
+        return true;
+      },
+    );
+    const verified = outcome.ok ? await deps.shieldStore.verify(chatId, level) : false;
+    await ctx.answerCallbackQuery({ text: verified ? `Shield ${level}` : "Shield not confirmed" }).catch(() => undefined);
+    if (!verified) return;
+    const stored = await deps.shieldStore.get(chatId);
+    await ctx.editMessageText(
+      `🛡 <b>Smart Shield</b> — now ${level}\n\n` +
+        `previous ${stored?.previousLevel ?? "—"} · since ${escapeHtml(stored?.since ?? "")}\n` +
+        (stored?.expiresAt ? `expires ${escapeHtml(stored.expiresAt)}\n` : "") +
+        "\n<i>Stored and read back. No member action was taken.</i>",
+      { parse_mode: "HTML" },
+    ).catch(() => undefined);
   });
 
   bot.callbackQuery("g:m", async (ctx) => {

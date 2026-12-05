@@ -170,6 +170,8 @@ export interface BotDeps {
   forwardRoutes: ForwardRouteRepository;
   /** Forward delivery log and the duplicate gate. */
   forwardEvents: ForwardEventRepository;
+  shieldStore: import("./lib/shield-store").ShieldStore;
+  studio: import("./lib/studio").StudioClient;
   /** Persistent account registry and per-user preferences. */
   users: UserRepository;
   /** Audit trail for privileged and lifecycle actions. */

@@ -1,11 +1,11 @@
 {
-  "version": "0.7.9",
-  "sourceHash": "7edf940b66989bfe",
+  "version": "0.8.0",
+  "sourceHash": "4fafc800220ffb22",
   "bundle": "dist/telegramWebhook.js",
-  "bundleBytes": 321420,
-  "bundleSha256": "4589c8ac20062ecd21048645c0d6b56a9dc1eb1a16f653e570cfa5290f3df3d8",
-  "gitCommit": "aa7c18f",
-  "builtAt": "2026-12-05T01:40:40.783Z",
+  "bundleBytes": 326447,
+  "bundleSha256": "8552270c4782c3893cc02eb47b0c3f40591491eedebd5a05464ec22a16c37c34",
+  "gitCommit": "b5a37fd",
+  "builtAt": "2026-12-05T01:47:14.180Z",
   "function": "telegramWebhook",
   "runtime": "deno",
   "rollback": "rebuild the recorded commit with `node build.mjs`, compare bundleSha256, then POST the bundle to /coding/redeploy-function/telegramWebhook"

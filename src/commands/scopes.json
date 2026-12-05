@@ -80,6 +80,7 @@
     "grantpremium",
     "revokepremium",
     "roles",
-    "setrole"
+    "setrole",
+    "studio"
   ]
 }

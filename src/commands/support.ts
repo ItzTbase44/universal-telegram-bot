@@ -309,11 +309,4 @@ export function registerSupportCommands(bot: Composer<Context>, deps: BotDeps): 
     ).catch(() => undefined);
   });
 
-  bot.command("cancel", async (ctx) => {
-    if (ctx.chat?.type !== "private") return;
-    const profile = await deps.users.get(ctx.from!.id);
-    if (!profile?.state) return;
-    await deps.users.clearState(ctx.from!.id);
-    await ctx.reply("Cancelled.");
-  });
 }

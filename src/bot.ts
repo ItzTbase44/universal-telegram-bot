@@ -4,6 +4,7 @@ import { registerCommands } from "./commands";
 import { FEATURES } from "./features/registry";
 import { auditInbound } from "./middleware/audit";
 import { guardMembershipEvents } from "./middleware/guard-events";
+import { flowEvents } from "./middleware/flow-events";
 import type { BotDeps } from "./types";
 
 export interface CreateBotOptions {
@@ -21,6 +22,7 @@ export function createBot(deps: BotDeps, options: CreateBotOptions = {}): Bot {
 
   bot.use(auditInbound(deps));
   bot.use(guardMembershipEvents(deps));
+  bot.use(flowEvents(deps));
   registerCommands(bot, deps);
 
   for (const feature of FEATURES) {

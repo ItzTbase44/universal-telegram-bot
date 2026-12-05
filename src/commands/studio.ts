@@ -217,9 +217,4 @@ export function registerStudioCommands(bot: Composer<Context>, deps: BotDeps): v
     await ctx.editMessageText(lines.join("\n"), { parse_mode: "HTML" }).catch(() => undefined);
   });
 
-  bot.command("cancel", async (ctx) => {
-    if (ctx.chat?.type !== "private") return;
-    const cleared = await deps.users.clearState(ctx.from!.id);
-    if (cleared) await ctx.reply("Cancelled.");
-  });
 }

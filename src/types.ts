@@ -174,6 +174,10 @@ export interface BotDeps {
   studio: import("./lib/studio").StudioClient;
   support: import("./lib/support").TicketClient;
   vault: import("./lib/vault").VaultClient;
+  flow: import("./lib/flow").FlowClient;
+  flowRuns: import("./lib/flow").FlowClient;
+  flowDrafts: import("./lib/flow").FlowClient;
+  analytics: import("./lib/insight").InsightSources;
   /** Persistent account registry and per-user preferences. */
   users: UserRepository;
   /** Audit trail for privileged and lifecycle actions. */

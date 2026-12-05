@@ -10,6 +10,8 @@ import type { ShieldClient } from "../lib/shield-store";
 import type { StudioClient } from "../lib/studio";
 import type { TicketClient } from "../lib/support";
 import type { VaultClient } from "../lib/vault";
+import type { FlowClient } from "../lib/flow";
+import type { RowClient } from "../lib/insight";
 import { JoinRequestStore } from "../lib/gate";
 import type { GateClient } from "../lib/gate";
 import { createBot } from "../bot";
@@ -104,6 +106,10 @@ const deps: BotDeps = {
   studio: null as unknown as BotDeps["studio"],
   support: null as unknown as BotDeps["support"],
   vault: null as unknown as BotDeps["vault"],
+  flow: null as unknown as BotDeps["flow"],
+  flowRuns: null as unknown as BotDeps["flowRuns"],
+  flowDrafts: null as unknown as BotDeps["flowDrafts"],
+  analytics: null as unknown as BotDeps["analytics"],
   topics: null as unknown as BotDeps["topics"],
   commandSync: null as unknown as BotDeps["commandSync"],
   templateStore: null as unknown as BotDeps["templateStore"],
@@ -163,6 +169,24 @@ function bindRequestEntities(request: Request): void {
   deps.studio = entities.TelegramStudioPost as unknown as StudioClient;
   deps.support = entities.TelegramSupportTicket as unknown as TicketClient;
   deps.vault = entities.TelegramVaultFile as unknown as VaultClient;
+  deps.flow = entities.TelegramFlowWorkflow as unknown as FlowClient;
+  deps.flowRuns = entities.TelegramFlowRun as unknown as FlowClient;
+  deps.flowDrafts = entities.TelegramFlowDraft as unknown as FlowClient;
+  deps.analytics = {
+    groups: entities.TelegramGroup as unknown as RowClient,
+    channels: entities.TelegramChannel as unknown as RowClient,
+    shield: entities.TelegramShieldState as unknown as RowClient,
+    spam: entities.TelegramSpamEvent as unknown as RowClient,
+    moderation: entities.TelegramModerationEvent as unknown as RowClient,
+    forward: entities.TelegramForwardEvent as unknown as RowClient,
+    journal: entities.TelegramActionExecution as unknown as RowClient,
+    support: entities.TelegramSupportTicket as unknown as RowClient,
+    vault: entities.TelegramVaultFile as unknown as RowClient,
+    studio: entities.TelegramStudioPost as unknown as RowClient,
+    joinRequests: entities.TelegramJoinRequest as unknown as RowClient,
+    configHistory: entities.TelegramCommunityConfigVersion as unknown as RowClient,
+    warnings: entities.TelegramWarning as unknown as RowClient,
+  };
   deps.users = new UserRepository(entities.TelegramUser as unknown as UserClient);
   deps.channels = new ChannelRepository(
     entities.TelegramChannel as unknown as ChannelStoreClient,

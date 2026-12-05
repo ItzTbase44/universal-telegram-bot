@@ -71,3 +71,19 @@ Live evidence: sp:new set state support:new; text created ticket 6b136efcc4941d1
 TelegramStudioPost 6b136f07ddb2be465ce4428b DRAFT for -1003911836508 with body NEXUS_STUDIO_TEST_080;
 st:d -> FAILED "discarded by author". v:a set vault:add.
 Next: INSIGHT and FLOW, then the authorized NEXUS_STUDIO_TEST_080 publish (needs owner confirmation).
+
+## 0.8.2 (2026-12-05)
+
+Hash 74caa9b2e0d46e85, bundle 386,549 bytes, 1409 tests / 37 suites, typecheck clean.
+T-027 INSIGHT and T-028 FLOW shipped. FLOW live-verified end to end: workflow created DISABLED,
+enabled ACTIVE, manual run journalled COMPLETED with run row, emergency stop DISABLED, run_count 1.
+Two real defects found and fixed by evidence, not by redeploying guesses:
+1. The wizard draft was stored in TelegramUser.state, which is length-limited (64 chars); the JSON
+   was truncated, decode failed silently and every step reported "draft expired". Drafts now live in
+   a durable TelegramFlowDraft row.
+2. An in-memory draft map cannot work at all: each webhook invocation may be a fresh isolate.
+Registration audit suite added (tests/engines.test.mjs) so an engine registered outside
+src/commands/index.ts, an imported-but-uncalled engine, a command handled by two modules, or a
+disconnected middleware now fails the build. Three duplicate /cancel handlers removed.
+Next: T-029 STUDIO publish (needs owner confirmation), GATE/RELAY/GUARDIAN completion, invite-link
+encryption, AI provider.

@@ -48,7 +48,8 @@ var scopes_default = {
     "templates",
     "topics",
     "relay",
-    "ai"
+    "ai",
+    "flow"
   ],
   ownerGroup: [
     "register",
@@ -85,7 +86,8 @@ var scopes_default = {
     "roles",
     "setrole",
     "studio",
-    "tickets"
+    "tickets",
+    "insight"
   ]
 };
 
@@ -101,6 +103,8 @@ var DESCRIPTIONS = {
   grantpremium: "Grant lifetime premium",
   revokepremium: "Revoke premium",
   studio: "Compose, preview and publish a post",
+  insight: "Reports counted from stored evidence",
+  flow: "Event-driven automations for this community",
   tickets: "Support queue summary for owners",
   vault: "Store and retrieve Telegram files",
   support: "Open or manage support tickets",

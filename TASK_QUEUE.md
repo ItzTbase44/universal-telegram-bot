@@ -77,3 +77,16 @@ Draft 6b136f07ddb2be465ce4428b reached DRAFT then discarded after verification. 
 
 ## T-027 NEXUS INSIGHT — OPEN (next)
 ## T-028 NEXUS FLOW — OPEN
+
+
+## T-027 NEXUS INSIGHT — DONE (0.8.2)
+Acceptance: ranges today/7d/30d/all, sections overview/security/moderation/delivery/people/journal,
+CSV export, honest capped/unavailable markers, 13 metric sources wired from real entities, unit
+tests for ranges, counts, coverage, breakdowns and digest.
+
+## T-028 NEXUS FLOW — DONE (0.8.2)
+Acceptance: wizard create (durable draft), preview, save disabled, enable, pause, delete confirm,
+manual run journalled, run history, emergency stop, dedupe fail-closed, loop depth budget, synthetic
+chat guard. Live evidence: create DISABLED -> ACTIVE -> run COMPLETED -> DISABLED.
+
+## T-026 STUDIO publish NEXUS_STUDIO_TEST_080 — BLOCKED (owner confirmation)

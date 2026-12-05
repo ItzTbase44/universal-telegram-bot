@@ -23,6 +23,8 @@ const DESCRIPTIONS: Record<string, string> = {
   grantpremium: "Grant lifetime premium",
   revokepremium: "Revoke premium",
   studio: "Compose, preview and publish a post",
+  insight: "Reports counted from stored evidence",
+  flow: "Event-driven automations for this community",
   tickets: "Support queue summary for owners",
   vault: "Store and retrieve Telegram files",
   support: "Open or manage support tickets",

@@ -47,7 +47,8 @@
     "templates",
     "topics",
     "relay",
-    "ai"
+    "ai",
+    "flow"
   ],
   "ownerGroup": [
     "register",
@@ -84,6 +85,7 @@
     "roles",
     "setrole",
     "studio",
-    "tickets"
+    "tickets",
+    "insight"
   ]
 }

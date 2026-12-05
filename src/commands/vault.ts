@@ -289,12 +289,4 @@ export function registerVaultCommands(bot: Composer<Context>, deps: BotDeps): vo
     await ctx.editMessageText("✏️ Send the new name. /cancel to stop.", { parse_mode: "HTML" }).catch(() => undefined);
   });
 
-  bot.command("cancel", async (ctx) => {
-    const userId = ctx.from?.id;
-    if (!userId) return;
-    const profile = await deps.users.get(userId);
-    if (!profile?.state) return;
-    await deps.users.clearState(userId);
-    await ctx.reply("Cancelled.");
-  });
 }

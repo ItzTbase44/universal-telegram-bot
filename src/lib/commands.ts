@@ -49,6 +49,8 @@ export const COMMAND_REGISTRY: CommandSpec[] = [
   c("support", ["private"], "Support tickets", "সহায়তা টিকিট", "تذاكر الدعم"),
   c("vault", ["private"], "File vault", "ফাইল ভল্ট", "خزنة الملفات"),
   c("tickets", ["owner"], "Support queue summary", "সহায়তা সারি", "ملخص قائمة الدعم"),
+  c("insight", ["owner"], "Evidence-based reports", "প্রমাণভিত্তিক রিপোর্ট", "تقارير مبنية على الأدلة"),
+  c("flow", ["groupAdmin"], "Event-driven automations", "ইভেন্ট-চালিত অটোমেশন", "أتمتة مدفوعة بالأحداث"),
   c("studio", ["owner"], "Compose and publish a post", "পোস্ট লিখুন ও প্রকাশ করুন", "كتابة منشور ونشره"),
   c("roles", ["owner"], "Role matrix", "রোল ম্যাট্রিক্স", "مصفوفة الأدوار"),
   c("relay", ["groupAdmin", "owner"], "Auto forwarding control center", "অটো ফরওয়ার্ডিং কেন্দ্র", "مركز التحويل التلقائي"),

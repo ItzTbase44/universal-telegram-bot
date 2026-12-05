@@ -1,3 +1,22 @@
+## 0.8.2
+
+- T-027 NEXUS INSIGHT: /insight with range selection (today, 7 days, 30 days, all), overview,
+  security, moderation, delivery, people and journal sections, and a CSV export sent as a document.
+  Every figure is counted from stored rows; a capped listing prints "N+" and an unreadable source
+  prints "unavailable" instead of a fabricated zero. Counts are one capped page per entity to stay
+  inside the shared request budget.
+- T-028 NEXUS FLOW: /flow inside a community with a guided create wizard (name, trigger, optional
+  keywords, action), preview, save-as-disabled, enable, pause, delete with confirmation, manual run,
+  run history and emergency stop. New entities TelegramFlowWorkflow and TelegramFlowRun. The event
+  bridge in src/middleware/flow-events.ts turns normalized updates into triggers after handlers run,
+  skips synthetic fixture chats, journals every execution, records the run, and fails closed when the
+  dedupe store cannot be read.
+- Registration audit suite (tests/engines.test.mjs) now fails if any engine is registered outside
+  src/commands/index.ts, if an engine export is imported but never invoked, if a command is handled
+  by two modules, or if middleware is disconnected. This makes the 0.8.1 defect class impossible to
+  ship silently.
+- Removed three duplicate /cancel handlers; the central handler in nexus.ts owns state clearing.
+
 ## 0.8.1
 
 - T-024 NEXUS SUPPORT complete: /support opens tickets (subject + description), user and admin

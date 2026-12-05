@@ -18,6 +18,8 @@ import { registerNexusCommands } from "./nexus";
 import { registerStudioCommands } from "./studio";
 import { registerSupportCommands } from "./support";
 import { registerVaultCommands } from "./vault";
+import { registerInsightCommands } from "./insight";
+import { registerFlowCommands } from "./flow";
 import { registerCommunityCommands } from "./communities";
 import { registerDnaCommands } from "./dna";
 import { registerDnaCallbacks } from "./dna-ui";
@@ -37,6 +39,8 @@ export function registerCommands(bot: Composer<Context>, deps: BotDeps): void {
   registerStudioCommands(bot, deps);
   registerSupportCommands(bot, deps);
   registerVaultCommands(bot, deps);
+  registerInsightCommands(bot, deps);
+  registerFlowCommands(bot, deps);
   registerNexusCommands(bot, deps);
   registerCommunityCommands(bot, deps);
   registerDnaCommands(bot, deps);

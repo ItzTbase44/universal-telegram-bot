@@ -11,6 +11,8 @@ import { isGroupType } from "../lib/telegram";
 import { interpret, validateProposal, type AiMode } from "../modules/ai/intent";
 import { completeWithProvider, providerStatus, resolveProvider, sanitizeForModel } from "../modules/ai/provider";
 import { AI_TOOLS, findTool, retrieve, validateAgainstFacts } from "../modules/ai/tools";
+import { PROPOSAL_CAPABILITIES, cancelProposal, confirmProposal, createProposal, findCapability, loadProposal } from "../modules/ai/proposals";
+import { can, parsePlatformRole } from "../lib/rbac";
 
 const MODE_LABEL: Record<AiMode, string> = {
   assistant: "ASSISTANT — answers and read-only help",
@@ -47,6 +49,20 @@ const PROPOSAL_SCHEMA = {
     explanation: { type: "string" },
     risk: { type: "string", enum: ["read", "write"] },
     requires_confirmation: { type: "boolean" },
+    capability: { type: "string", enum: PROPOSAL_CAPABILITIES.map((capability) => capability.id) },
+    args: {
+      type: "object",
+      properties: {
+        sourceChatId: { type: "number" },
+        destChatId: { type: "number" },
+        chatId: { type: "number" },
+        name: { type: "string" },
+        keyword: { type: "string" },
+        title: { type: "string" },
+        body: { type: "string" },
+        subject: { type: "string" },
+      },
+    },
   },
   required: ["intent", "engine", "action", "explanation", "risk", "requires_confirmation"],
 };
@@ -223,6 +239,11 @@ async function askModel(
 export function registerAiCommands(bot: Composer<Context>, deps: BotDeps): void {
   const gate = async (ctx: Context): Promise<boolean> => {
     if (isGroupType(ctx.chat?.type)) return !(await denyIfNotGroupStaff(deps, ctx, "/ai"));
+    // Private AI: the permanent owners, or any registered user holding ai.use. Retrieval stays
+    // self-scoped and every write proposal still needs its own engine permission at execution time.
+    if (ctx.from && deps.config.ownerIds.includes(ctx.from.id)) return true;
+    const profile = ctx.from ? await deps.users.get(ctx.from.id) : null;
+    if (profile && can(parsePlatformRole(profile.role), "ai.use")) return true;
     return !(await denyIfNotOwner(deps, ctx, "/ai"));
   };
 
@@ -304,6 +325,58 @@ export function registerAiCommands(bot: Composer<Context>, deps: BotDeps): void 
       const raw = (asked.result.json ?? null) as Record<string, unknown> | null;
       const actionKey = typeof raw?.action === "string" ? raw.action : "";
       const known = AI_ACTIONS[actionKey];
+
+      // A model-named write capability becomes a stored proposal, never an execution.
+      const capabilityId = typeof raw?.capability === "string" ? raw.capability : "";
+      if (capabilityId && findCapability(capabilityId)) {
+        const proposedArgs = (raw?.args ?? {}) as Record<string, unknown>;
+        const created = await createProposal(deps, {
+          client: deps.aiProposals,
+          userId,
+          chatId: ctx.chat?.id ?? null,
+          conversationId,
+          capabilityId,
+          args: proposedArgs,
+        });
+        const capability = findCapability(capabilityId)!;
+        const lines2 = ["🧠 <b>NEXUS AI — action proposal</b>", ""];
+        if (!created.ok || !created.proposal) {
+          lines2.push(`<i>${escapeHtml(created.reason)}</i>`);
+          lines2.push("", "<i>Nothing was executed. Send the request with the missing detail and I will prepare it again.</i>");
+        } else {
+          const proposal = created.proposal;
+          lines2.push(`Engine: <b>${escapeHtml(capability.engine)}</b>`);
+          lines2.push(`Action: <b>${escapeHtml(capability.label)}</b>`);
+          for (const line of capability.preview(proposal.args)) lines2.push(`· ${escapeHtml(line)}`);
+          lines2.push("", `Risk: <b>${escapeHtml(capability.risk)}</b> · expires ${escapeHtml(proposal.expiresAt)}`);
+          if (typeof raw?.explanation === "string" && raw.explanation) lines2.push("", escapeHtml(raw.explanation.slice(0, 300)));
+          lines2.push("", "<b>Nothing has run yet.</b> Confirm to execute, or cancel.");
+        }
+        await recordTurn(deps, {
+          user_id: userId,
+          chat_id: ctx.chat?.id ?? 0,
+          conversation_id: conversationId,
+          role: "assistant",
+          content: created.ok && created.proposal ? `proposal ${capabilityId}` : `proposal refused: ${created.reason}`,
+          engine: `AI(${capabilityId})`,
+          mode,
+          provider: asked.provider,
+          latency_ms: asked.result.latencyMs,
+          outcome: created.ok ? "proposal" : "proposal_refused",
+        });
+        await ctx.reply(lines2.join("\n"), {
+          parse_mode: "HTML",
+          reply_markup: created.ok && created.proposal
+            ? {
+                inline_keyboard: [
+                  [{ text: "✅ Confirm", callback_data: `ai:pc:${created.proposal.proposalId}` }, { text: "❌ Cancel", callback_data: `ai:px:${created.proposal.proposalId}` }],
+                  [{ text: "🔍 Details", callback_data: `ai:pd:${created.proposal.proposalId}` }, { text: "✏️ Edit", callback_data: `ai:pe:${created.proposal.proposalId}` }],
+                ],
+              }
+            : { inline_keyboard: [[{ text: "⬅️ Back", callback_data: "ai:home" }]] },
+        }).catch(() => undefined);
+        return;
+      }
       const lines = ["🧠 <b>NEXUS AI — proposal</b>", ""];
       if (!asked.result.ok) {
         lines.push(`<i>Model unavailable (${escapeHtml(asked.result.errorKind)}).</i>`);
@@ -513,6 +586,95 @@ export function registerAiCommands(bot: Composer<Context>, deps: BotDeps): void 
       : `<i>Unavailable: ${escapeHtml(result.error)}</i>`;
     await ctx.editMessageText(
       [`<b>${escapeHtml(tool.engine)} · ${escapeHtml(tool.id)}</b>`, "", body, "", `<i>Read-only. Source: ${escapeHtml(tool.id)}</i>`].join("\n"),
+      { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "⬅️ Back", callback_data: "ai:home" }]] } },
+    ).catch(() => undefined);
+  });
+
+  // A permanent Super Owner is SUPER_OWNER regardless of a stale role row.
+  const roleOf = async (ctx: Context): Promise<ReturnType<typeof parsePlatformRole>> => {
+    if (isOwner(ctx)) return "SUPER_OWNER";
+    const profile = ctx.from ? await deps.users.get(ctx.from.id) : null;
+    return parsePlatformRole(profile?.role);
+  };
+
+  bot.callbackQuery(/^ai:p([cxde]):([a-z0-9]+)$/, async (ctx) => {
+    if (!(await gate(ctx))) return;
+    const action = ctx.match[1] ?? "";
+    const id = ctx.match[2] ?? "";
+    const userId = ctx.from.id;
+    const owner = isOwner(ctx);
+
+    if (action === "d") {
+      const proposal = await loadProposal(deps.aiProposals, id);
+      await ctx.answerCallbackQuery().catch(() => undefined);
+      if (!proposal) {
+        await ctx.editMessageText("That proposal no longer exists.", {
+          parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "⬅️ Back", callback_data: "ai:home" }]] },
+        }).catch(() => undefined);
+        return;
+      }
+      const capability = findCapability(proposal.capabilityId);
+      const lines = [
+        "🔍 <b>Proposal details</b>",
+        "",
+        `id: <code>${escapeHtml(proposal.proposalId)}</code>`,
+        `engine: ${escapeHtml(proposal.engine)}`,
+        `action: ${escapeHtml(capability?.label ?? proposal.capabilityId)}`,
+        `state: <b>${escapeHtml(proposal.state)}</b>`,
+        `created: ${escapeHtml(proposal.createdAt)}`,
+        `expires: ${escapeHtml(proposal.expiresAt)}`,
+        "",
+        "<b>Arguments</b>",
+        ...Object.entries(proposal.args).map(([key, value]) => `· ${escapeHtml(key)}: ${escapeHtml(String(value).slice(0, 120))}`),
+      ];
+      if (proposal.journalRef) lines.push("", `journal: <code>${escapeHtml(proposal.journalRef)}</code>`);
+      if (proposal.note) lines.push(`result: ${escapeHtml(proposal.note.slice(0, 200))}`);
+      await ctx.editMessageText(lines.join("\n"), {
+        parse_mode: "HTML",
+        reply_markup: { inline_keyboard: [[{ text: "⬅️ Back", callback_data: "ai:home" }]] },
+      }).catch(() => undefined);
+      return;
+    }
+
+    if (action === "e") {
+      const cancelled = await cancelProposal(deps.aiProposals, id, userId);
+      await ctx.answerCallbackQuery({ text: cancelled.ok ? "Cancelled, resend with changes" : cancelled.detail }).catch(() => undefined);
+      await ctx.editMessageText(
+        cancelled.ok
+          ? "✏️ <b>Proposal withdrawn</b>\n\nSend the request again with the changes you want and I will prepare a fresh proposal."
+          : `<i>${escapeHtml(cancelled.detail)}</i>`,
+        { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "⬅️ Back", callback_data: "ai:home" }]] } },
+      ).catch(() => undefined);
+      return;
+    }
+
+    if (action === "x") {
+      const cancelled = await cancelProposal(deps.aiProposals, id, userId);
+      await ctx.answerCallbackQuery({ text: cancelled.ok ? "Cancelled" : cancelled.detail }).catch(() => undefined);
+      await ctx.editMessageText(
+        cancelled.ok ? "❌ <b>Proposal cancelled.</b> Nothing ran." : `<i>${escapeHtml(cancelled.detail)}</i>`,
+        { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "⬅️ Back", callback_data: "ai:home" }]] } },
+      ).catch(() => undefined);
+      return;
+    }
+
+    // Confirm: identity, state, expiry, argument integrity, fresh permission, journal, real service.
+    const role = await roleOf(ctx);
+    const result = await confirmProposal(deps, {
+      client: deps.aiProposals,
+      proposalId: id,
+      userId,
+      isOwner: owner,
+      can: (permission) => can(role, permission as Parameters<typeof can>[1]),
+    });
+    await ctx.answerCallbackQuery({ text: result.ok ? "Executed" : result.state }).catch(() => undefined);
+    await ctx.editMessageText(
+      [
+        result.ok ? "✅ <b>Executed</b>" : `⛔ <b>Not executed — ${escapeHtml(result.state)}</b>`,
+        "",
+        escapeHtml(result.detail),
+        result.journalRef ? `journal: <code>${escapeHtml(result.journalRef)}</code>` : "",
+      ].filter(Boolean).join("\n"),
       { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "⬅️ Back", callback_data: "ai:home" }]] } },
     ).catch(() => undefined);
   });

@@ -38,3 +38,6 @@ export function createBot(deps: BotDeps, options: CreateBotOptions = {}): Bot {
 
   return bot;
 }
+
+// Re-exported for the integration suite so it exercises the real AES-256-GCM implementation.
+export { keyStatus, openInvite, sealInvite } from "./lib/invite-crypto";

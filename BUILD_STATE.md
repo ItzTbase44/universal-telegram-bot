@@ -254,3 +254,55 @@ cannot hide the real data.
   support); an unregistered capability is refused by id.
 - The harness gained faithful repository doubles (groups, forward routes, forward events, shield,
   gate, system events, build, counters), because inert stubs made retrieval look empty.
+
+## 0.9.10 (2026-12-12) — confirmed Copilot execution + AES-256-GCM invite storage
+
+Hash 821b9cd4ce5db3d9, 454,127 bytes, manifest e5fd062341d82913, 1561 tests / 40 suites, typecheck
+clean, deployed.
+
+### Confirmed AI execution (was the missing P0)
+New entity TelegramAiProposal stores proposal_id, user, conversation, capability, validated args,
+args_hash, risk, state, created_at, expires_at, journal_ref, idempotency_key and result.
+src/modules/ai/proposals.ts holds four write capabilities, each mapped to a real service:
+relay.create_paused (ForwardRouteRepository, always DISABLED), flow.create_disabled
+(FlowRepository, no actions), studio.create_draft (StudioRepository, draft only) and
+support.create_ticket (SupportRepository). Nothing here publishes, bans, deletes, restricts or
+grants privilege.
+
+Guards proven by tests: identity binding (another user cannot confirm), replay refused after
+COMPLETED, expiry enforced with state EXPIRED, tampered args_hash cancels the proposal, cancel works,
+and permission is re-checked at execution time so a PREMIUM_USER without studio.publish is refused
+with state CANCELLED. Execution goes through deps.journal.run with a stable actionRef and
+idempotency key; the result is persisted on the proposal row.
+
+Private /ai access widened to owners plus any role holding ai.use, so Copilot is usable without
+granting engine permissions: retrieval stays self-scoped and writes still need their own permission.
+
+### Live evidence and one honest gap
+Live copilot request produced a real PENDING proposal row (studio.create_draft, STUDIO). The stored
+args show destChatId 0: the model did not know the channel id and the server accepted the value.
+Confirmation would refuse it ("destination and body are required"), so no unsafe action is possible,
+but the destination should be resolved from the authorized community directory instead of trusting
+the model. That resolution is the next fix, not yet done.
+
+### AES-256-GCM invite encryption
+src/lib/invite-crypto.ts implements seal/open with Web Crypto AES-256-GCM, a 12-byte random nonce per
+record, a 128-bit tag, and additional authenticated data binding each ciphertext to its tenant chat id
+and opaque reference. Key comes only from the backend secret INVITE_ENCRYPTION_KEY (base64, exactly 32
+bytes) with versioning via INVITE_ENCRYPTION_KEY_VERSION and rotation through
+INVITE_ENCRYPTION_KEY_V<n>. No key configured means keyStatus().available is false and GATE keeps its
+existing show-once behaviour: nothing is persisted in plaintext. New entity TelegramInviteLink stores
+ciphertext, iv, key_version, opaque ref, tenant chat id, creator, approval policy and revocation.
+
+Tests (13, real crypto, no mocks): round trip, ciphertext differs from plaintext, 12-byte IV, version
+recorded, tamper detection, tenant-binding failure, record-binding failure, rotation still decrypts,
+unknown version refused, missing key unavailable, short key refused.
+
+To activate encrypted storage the owner adds INVITE_ENCRYPTION_KEY through the platform secret form
+(32 random bytes, base64). Until then the show-once path stays in force.
+
+### Durable scheduler — status
+Not implemented. No durable timer exists in this runtime, and isolate-local timers cannot survive a
+webhook invocation, so scheduled forwarding, scheduled publishing, recurring reports and automatic
+Night Mode remain disabled and unadvertised. The intended path is a Base44 scheduled workflow that
+calls an authenticated job endpoint with a claim-and-journal loop; that is design, not delivered.

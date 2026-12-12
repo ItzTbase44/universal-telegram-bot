@@ -2,6 +2,8 @@
 // Telegram calls this URL on every update, so it must answer fast, reject anything
 // without the webhook secret, and claim each update durably before doing any work.
 import { createClientFromRequest } from "@base44/sdk";
+// Re-exported so the integration suite can exercise the real encryption, not a copy of it.
+export { keyStatus, openInvite, revealInvite, sealInvite, storeInvite } from "../lib/invite-crypto";
 import { MembershipEvidence } from "../modules/guard/evidence";
 import type { EvidenceClient } from "../modules/guard/evidence";
 import { SecurityModeStore } from "../modules/guard/mode";
@@ -173,6 +175,8 @@ function bindRequestEntities(request: Request): void {
   deps.flowRuns = entities.TelegramFlowRun as unknown as FlowClient;
   deps.flowDrafts = entities.TelegramFlowDraft as unknown as FlowClient;
   deps.aiConversations = entities.TelegramAiConversation as unknown as BotDeps["aiConversations"];
+  deps.aiProposals = entities.TelegramAiProposal as unknown as BotDeps["aiProposals"];
+  deps.inviteLinks = entities.TelegramInviteLink as unknown as BotDeps["inviteLinks"];
 
   // Base44 Native AI. The client is rebuilt from this request so the platform keeps its own
   // authentication; no external key is involved and no endpoint is hand-rolled.

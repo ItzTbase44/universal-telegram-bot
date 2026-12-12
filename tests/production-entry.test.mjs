@@ -156,6 +156,7 @@ const deps = {
   },
   systemEvents: (event) => { store("TelegramSystemEvent").push({ ...event, at: new Date().toISOString() }); return Promise.resolve(); },
   aiConversations: client("TelegramAiConversation"),
+  aiProposals: client("TelegramAiProposal"),
   nativeAi: async ({ prompt, schema }) => {
     aiPrompts.push({ prompt, schema });
     if (nativeAiMode === "timeout") {
@@ -697,6 +698,65 @@ await dispatch(callbackUpdate("ai:tool:communities.list"));
 check("communities tool answered", calls.some((call) => String(call.payload?.text ?? "").includes("COMMUNITY · communities.list")));
 await dispatch(callbackUpdate("ai:tool:not.a.tool"));
 check("unknown capability refused", calls.some((call) => String(call.payload?.text ?? "").includes("not registered")));
+
+console.log("NEXUS AI PRO: confirmed Copilot execution");
+nativeAiProposal = {
+  intent: "prepare a post", engine: "STUDIO", action: "studio.compose",
+  capability: "studio.create_draft",
+  args: { destChatId: -1003911836508, body: "NEXUS_TEST_DRAFT", title: "draft" },
+  explanation: "Prepare a draft post for the channel.", risk: "write", requires_confirmation: true,
+};
+users.set(OWNER, { ...users.get(OWNER), aiMode: "copilot" });
+const draftsBefore = store("TelegramStudioPost").length;
+await dispatch(commandUpdate("/ai prepare a channel post", PRIVATE));
+const proposalRow = store("TelegramAiProposal").slice(-1)[0];
+check("proposal stored as PENDING", proposalRow?.state === "PENDING");
+check("proposal is bound to the requester", Number(proposalRow?.user_id) === OWNER);
+check("nothing executed on proposal", store("TelegramStudioPost").length === draftsBefore);
+check("confirm control offered", calls.some((call) => JSON.stringify(call.payload?.reply_markup ?? "").includes("ai:pc:")));
+
+const proposalId = String(proposalRow?.proposal_id ?? "");
+await dispatch(callbackUpdate(`ai:pc:${proposalId}`));
+check("confirmed proposal executed a real draft", store("TelegramStudioPost").length === draftsBefore + 1);
+check("proposal marked COMPLETED", store("TelegramAiProposal").slice(-1)[0]?.state === "COMPLETED");
+check("journal reference stored", Boolean(store("TelegramAiProposal").slice(-1)[0]?.journal_ref));
+
+await dispatch(callbackUpdate(`ai:pc:${proposalId}`));
+check("replay refused", store("TelegramStudioPost").length === draftsBefore + 1);
+check("replay did not re-execute", calls.some((call) => String(call.payload?.text ?? "").includes("already completed")));
+
+console.log("NEXUS AI PRO: expired, altered, foreign and unauthorized confirmations");
+await dispatch(commandUpdate("/ai prepare another post", PRIVATE));
+const secondRow = store("TelegramAiProposal").slice(-1)[0];
+secondRow.expires_at = new Date(Date.now() - 60000).toISOString();
+await dispatch(callbackUpdate(`ai:pc:${secondRow.proposal_id}`));
+check("expired proposal refused", String(store("TelegramAiProposal").slice(-1)[0]?.state) === "EXPIRED");
+
+await dispatch(commandUpdate("/ai prepare another post", PRIVATE));
+const thirdRow = store("TelegramAiProposal").slice(-1)[0];
+thirdRow.args_json = JSON.stringify({ destChatId: -1003911836508, body: "TAMPERED", title: "draft" });
+await dispatch(callbackUpdate(`ai:pc:${thirdRow.proposal_id}`));
+check("altered arguments refused", String(store("TelegramAiProposal").slice(-1)[0]?.state) === "CANCELLED");
+
+await dispatch(commandUpdate("/ai prepare another post", PRIVATE));
+const fourthRow = store("TelegramAiProposal").slice(-1)[0];
+const TESTER = 555000111;
+users.set(TESTER, { user_id: TESTER, role: "PREMIUM_USER", plan: "PREMIUM", state: null, aiMode: "copilot" });
+await dispatch(callbackUpdate(`ai:pc:${fourthRow.proposal_id}`, PRIVATE, TESTER));
+check("another identity cannot confirm", String(store("TelegramAiProposal").slice(-1)[0]?.state) === "PENDING");
+
+await dispatch(callbackUpdate(`ai:px:${fourthRow.proposal_id}`, PRIVATE, OWNER));
+check("cancel works", String(store("TelegramAiProposal").slice(-1)[0]?.state) === "CANCELLED");
+
+console.log("NEXUS AI PRO: permission is re-checked at execution time");
+await dispatch(commandUpdate("/ai prepare a post for me", PRIVATE, TESTER));
+const premiumRow = store("TelegramAiProposal").slice(-1)[0];
+check("premium user can prepare a proposal", String(premiumRow?.user_id) === String(TESTER));
+const draftsBeforeRevoke = store("TelegramStudioPost").length;
+await dispatch(callbackUpdate(`ai:pc:${premiumRow.proposal_id}`, PRIVATE, TESTER));
+check("missing engine permission blocks execution", store("TelegramStudioPost").length === draftsBeforeRevoke);
+check("revocation recorded as cancelled", String(store("TelegramAiProposal").slice(-1)[0]?.state) === "CANCELLED");
+users.set(OWNER, { ...users.get(OWNER), aiMode: "assistant" });
 
 console.log("unmatched command is not silently swallowed");
 const unknown = await dispatch(commandUpdate("/definitelynotacommand"));

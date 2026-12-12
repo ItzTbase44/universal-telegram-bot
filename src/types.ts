@@ -169,6 +169,10 @@ export interface BotDeps {
   nativeAi?: NativeAiInvoker;
   /** Durable AI conversation store. */
   aiConversations?: AiConversationClient;
+  /** Durable AI action proposals, confirmed and executed through the journal. */
+  aiProposals?: import("./modules/ai/proposals").ProposalClient;
+  /** Encrypted invite-link records. Absent or keyless means show-once only. */
+  inviteLinks?: import("./lib/invite-crypto").InviteLinkClient;
   /** Read access to the audit trail for the Activity Logs screen. */
   auditLog: AuditRepository;
   /** Event-sourced warning store. Rebound per request by the webhook entry. */

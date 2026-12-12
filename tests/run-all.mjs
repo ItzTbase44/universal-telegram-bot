@@ -87,6 +87,7 @@ const SUITES = [
   "tests/insight-flow.test.mjs",
   "tests/engines.test.mjs",
   "tests/production-entry.test.mjs",
+  "tests/invite-crypto.test.mjs",
   "tests/owner-premium.test.mjs",
   "tests/superowners.test.mjs",
   "tests/relay-advanced.test.mjs",

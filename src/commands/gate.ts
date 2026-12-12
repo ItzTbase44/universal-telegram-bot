@@ -7,6 +7,7 @@ import type { BotDeps } from "../types";
 import { denyIfNotGroupStaff, escapeHtml } from "../ui/guard";
 import { isGroupType } from "../lib/telegram";
 import { newActionRef } from "../lib/journal";
+import { keyStatus, revealInvite, revokeInvite, storeInvite } from "../lib/invite-crypto";
 import {
   canAutoApprove,
   validateInviteOptions,
@@ -283,11 +284,63 @@ export function registerGateCommands(bot: Composer<Context>, deps: BotDeps): voi
       return;
     }
     const link = outcome.value as { invite_link?: string };
-    // The link is shown once, to the administrator who created it. It is never persisted.
+    const cryptoStatus = keyStatus();
+    if (!cryptoStatus.available) {
+      // No encryption key: nothing is persisted, so the link is shown once and forgotten.
+      await ctx.reply(
+        `🔗 Join-request link created (name <code>${escapeHtml(name)}</code>).\n` +
+          `<code>${escapeHtml(link.invite_link ?? "")}</code>\n\n` +
+          "<i>This link is shown once and is not stored by the bot. Anyone who joins through it appears under Pending.</i>",
+        { parse_mode: "HTML" },
+      ).catch(() => undefined);
+      return;
+    }
+    const stored = await storeInvite(deps.inviteLinks, {
+      chatId,
+      name,
+      link: link.invite_link ?? "",
+      createdBy: ctx.from?.id ?? 0,
+    });
     await ctx.reply(
-      `🔗 Join-request link created (name <code>${escapeHtml(name)}</code>).\n` +
-        `<code>${escapeHtml(link.invite_link ?? "")}</code>\n\n` +
-        "<i>This link is shown once and is not stored by the bot. Anyone who joins through it appears under Pending.</i>",
+      stored.ok
+        ? `🔗 Join-request link created (name <code>${escapeHtml(name)}</code>).\n` +
+          `Reference <code>${escapeHtml(stored.ref)}</code>\n\n` +
+          "<i>The link is stored encrypted with AES-256-GCM. Use Show to reveal it and Revoke to disable the record.</i>"
+        : `🔗 Join-request link created (name <code>${escapeHtml(name)}</code>).\n` +
+          `<code>${escapeHtml(link.invite_link ?? "")}</code>\n\n` +
+          `<i>Not stored: ${escapeHtml(stored.reason)}. Copy it now.</i>`,
+      {
+        parse_mode: "HTML",
+        reply_markup: stored.ok
+          ? { inline_keyboard: [[{ text: "👁 Show link", callback_data: `ga:show:${stored.ref}` }, { text: "🚫 Revoke", callback_data: `ga:rev:${stored.ref}` }]] }
+          : undefined,
+      },
+    ).catch(() => undefined);
+  });
+
+  // Reveal and revoke operate on the encrypted record, always inside the owning community.
+  bot.callbackQuery(/^ga:(show|rev):([a-z0-9]+)$/, async (ctx) => {
+    const chatId = ctx.chat?.id ?? ctx.callbackQuery.message?.chat.id;
+    const scope = ctx.callbackQuery.message?.chat.type;
+    if (!chatId || !scope || !isGroupType(scope)) return ctx.answerCallbackQuery().catch(() => undefined);
+    if (await denyIfNotGroupStaff(deps, ctx, "invite link")) return;
+    const action = ctx.match[1] ?? "";
+    const ref = ctx.match[2] ?? "";
+    if (action === "show") {
+      const revealed = await revealInvite(deps.inviteLinks, ref, chatId);
+      await ctx.answerCallbackQuery({ text: revealed.ok ? "Revealed" : revealed.reason }).catch(() => undefined);
+      await ctx.reply(
+        revealed.ok
+          ? `🔗 <code>${escapeHtml(revealed.link)}</code>\n\n<i>Revealed for this administrator only.</i>`
+          : `⛔ ${escapeHtml(revealed.reason)}`,
+        { parse_mode: "HTML" },
+      ).catch(() => undefined);
+      return;
+    }
+    const revoked = await revokeInvite(deps.inviteLinks, ref, chatId, ctx.from?.id ?? 0);
+    await ctx.answerCallbackQuery({ text: revoked.ok ? "Revoked" : revoked.reason }).catch(() => undefined);
+    await ctx.reply(
+      revoked.ok ? "🚫 Invite record revoked. The stored link can no longer be revealed." : `⛔ ${escapeHtml(revoked.reason)}`,
       { parse_mode: "HTML" },
     ).catch(() => undefined);
   });

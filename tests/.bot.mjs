@@ -3894,8 +3894,8 @@ async function record(deps, intent, key, outcome, reason, durationMinutes, teleg
   return id;
 }
 async function sweepExpired(api4, deps, now = Date.now()) {
-  const nowIso = new Date(now).toISOString();
-  const due = await deps.restrictions.dueForExpiry(nowIso);
+  const nowIso2 = new Date(now).toISOString();
+  const due = await deps.restrictions.dueForExpiry(nowIso2);
   let lifted = 0;
   let failed = 0;
   for (const restriction of due) {
@@ -11918,9 +11918,9 @@ var PROVIDERS = [
   { id: "grok", label: "xAI Grok", env: "XAI_API_KEY", note: "not requested" },
   { id: "base44", label: "Base44 AI", env: "BASE44_AI_KEY", note: "not requested" }
 ];
-function providerStatus(env) {
+function providerStatus(env2) {
   return PROVIDERS.map((provider) => {
-    const configured = typeof env[provider.env] === "string" && env[provider.env].trim().length > 0;
+    const configured = typeof env2[provider.env] === "string" && env2[provider.env].trim().length > 0;
     return {
       id: provider.id,
       label: provider.label,
@@ -11936,11 +11936,11 @@ var DEFAULT_MODEL = {
   grok: "grok-2-latest",
   base44: ""
 };
-function resolveProvider(env) {
+function resolveProvider(env2) {
   for (const provider of PROVIDERS) {
-    const value = env[provider.env];
+    const value = env2[provider.env];
     if (typeof value === "string" && value.trim().length > 0 && provider.id !== "base44") {
-      const model = (env.AI_MODEL ?? "").trim() || DEFAULT_MODEL[provider.id];
+      const model = (env2.AI_MODEL ?? "").trim() || DEFAULT_MODEL[provider.id];
       return { id: provider.id, env: provider.env, model };
     }
   }
@@ -12493,6 +12493,304 @@ function validateAgainstFacts(answer, facts) {
   return { ok: invented.length === 0, invented };
 }
 
+// src/modules/ai/proposals.ts
+var TTL_MS2 = 10 * 60 * 1e3;
+function nowIso() {
+  return (/* @__PURE__ */ new Date()).toISOString();
+}
+function proposalId() {
+  return `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+function hashArgs(args) {
+  const keys = Object.keys(args).sort();
+  const text = keys.map((key) => `${key}=${String(args[key])}`).join("|");
+  let hash = 5381;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = (hash << 5) + hash + text.charCodeAt(index) >>> 0;
+  }
+  return hash.toString(16);
+}
+function mapProposal(row) {
+  let args = {};
+  try {
+    args = JSON.parse(String(row.args_json ?? "{}"));
+  } catch {
+    args = {};
+  }
+  let result = null;
+  try {
+    result = row.result_json ? JSON.parse(String(row.result_json)) : null;
+  } catch {
+    result = null;
+  }
+  return {
+    id: String(row.id ?? ""),
+    proposalId: String(row.proposal_id ?? ""),
+    userId: Number(row.user_id ?? 0),
+    chatId: row.chat_id == null ? null : Number(row.chat_id),
+    conversationId: String(row.conversation_id ?? ""),
+    capabilityId: String(row.capability_id ?? ""),
+    engine: String(row.engine ?? ""),
+    targetChatId: row.target_chat_id == null ? null : Number(row.target_chat_id),
+    args,
+    argsHash: String(row.args_hash ?? ""),
+    risk: String(row.risk ?? "write"),
+    state: String(row.state ?? "PENDING"),
+    createdAt: String(row.created_at ?? ""),
+    expiresAt: String(row.expires_at ?? ""),
+    journalRef: String(row.journal_ref ?? ""),
+    idempotencyKey: String(row.idempotency_key ?? ""),
+    result,
+    note: String(row.note ?? "")
+  };
+}
+function asText(value, max = 500) {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+function asNumber(value) {
+  const parsed = typeof value === "number" ? value : Number(String(value ?? "").trim());
+  return Number.isFinite(parsed) && parsed !== 0 ? parsed : null;
+}
+var PROPOSAL_CAPABILITIES = [
+  {
+    id: "relay.create_paused",
+    engine: "RELAY",
+    label: "Create a forwarding rule (starts paused)",
+    permission: "relay.manage",
+    risk: "write",
+    required: ["sourceChatId", "destChatId", "name"],
+    preview: (args) => [
+      `source: ${String(args.sourceChatId)}`,
+      `destination: ${String(args.destChatId)}`,
+      `name: ${String(args.name)}`,
+      "state after creation: DISABLED (a rule never activates itself)"
+    ],
+    execute: async (ctx, args) => {
+      const sourceChatId = asNumber(args.sourceChatId);
+      const destChatId = asNumber(args.destChatId);
+      const name = asText(args.name, 60);
+      if (sourceChatId === null || destChatId === null || name === "") {
+        return { ok: false, detail: "source, destination and name are all required" };
+      }
+      const source = await ctx.deps.groups.getGroup(sourceChatId).catch(() => null);
+      if (!source) return { ok: false, detail: "the source community is not registered with this bot" };
+      const route = await ctx.deps.forwardRoutes.create({
+        sourceChatId,
+        sourceChatType: "supergroup",
+        destChatId,
+        destChatType: "channel",
+        name,
+        by: ctx.userId
+      });
+      if (!route) return { ok: false, detail: "the rule could not be stored" };
+      return { ok: true, detail: `rule ${route.routeId} stored as DISABLED`, ref: route.routeId };
+    }
+  },
+  {
+    id: "flow.create_disabled",
+    engine: "FLOW",
+    label: "Create an automation (starts disabled)",
+    permission: "flow.manage",
+    risk: "write",
+    required: ["chatId", "name", "keyword"],
+    preview: (args) => [
+      `community: ${String(args.chatId)}`,
+      `name: ${String(args.name)}`,
+      `trigger: new message containing "${String(args.keyword)}"`,
+      "state after creation: DISABLED"
+    ],
+    execute: async (ctx, args) => {
+      const chatId = asNumber(args.chatId);
+      const name = asText(args.name, 60);
+      const keyword = asText(args.keyword, 60);
+      if (chatId === null || name === "" || keyword === "") {
+        return { ok: false, detail: "community, name and keyword are all required" };
+      }
+      const group = await ctx.deps.groups.getGroup(chatId).catch(() => null);
+      if (!group) return { ok: false, detail: "that community is not registered with this bot" };
+      const workflow = await ctx.deps.flow.create({
+        chatId,
+        name,
+        trigger: "message",
+        conditions: { keywords: [keyword] },
+        actions: [],
+        actorId: ctx.userId
+      });
+      if (!workflow) return { ok: false, detail: "the automation could not be stored" };
+      return { ok: true, detail: `automation "${name}" stored as DISABLED with no actions`, ref: String(workflow.id ?? "") };
+    }
+  },
+  {
+    id: "studio.create_draft",
+    engine: "STUDIO",
+    label: "Prepare a Studio draft",
+    permission: "studio.publish",
+    risk: "write",
+    required: ["destChatId", "body"],
+    preview: (args) => [
+      `destination: ${String(args.destChatId)}`,
+      `title: ${String(args.title ?? "(none)")}`,
+      `body: ${asText(args.body, 200)}`,
+      "this creates a DRAFT only; publishing is a separate confirmed action"
+    ],
+    execute: async (ctx, args) => {
+      const destChatId = asNumber(args.destChatId);
+      const body = asText(args.body, 4e3);
+      if (destChatId === null || body === "") return { ok: false, detail: "destination and body are required" };
+      if (!ctx.deps.studio) return { ok: false, detail: "the studio store is unavailable" };
+      const draft = await new StudioRepository(ctx.deps.studio).createDraft({ actorId: ctx.userId, body, destChatId, title: asText(args.title, 120) });
+      if (!draft) return { ok: false, detail: "the draft could not be stored" };
+      return { ok: true, detail: "draft stored, not published", ref: String(draft.id ?? "") };
+    }
+  },
+  {
+    id: "support.create_ticket",
+    engine: "SUPPORT",
+    label: "Open a support ticket",
+    permission: "support.manage",
+    risk: "write",
+    required: ["subject", "body"],
+    preview: (args) => [`subject: ${asText(args.subject, 120)}`, `body: ${asText(args.body, 200)}`],
+    execute: async (ctx, args) => {
+      const subject = asText(args.subject, 120);
+      const body = asText(args.body, 2e3);
+      if (subject === "" || body === "") return { ok: false, detail: "subject and body are required" };
+      if (!ctx.deps.support) return { ok: false, detail: "the support store is unavailable" };
+      const ticket = await new SupportRepository(ctx.deps.support).create({ userId: ctx.userId, subject, body });
+      if (!ticket) return { ok: false, detail: "the ticket could not be stored" };
+      return { ok: true, detail: `ticket ${String(ticket.id).slice(0, 8)} opened`, ref: String(ticket.id) };
+    }
+  }
+];
+function findCapability(id) {
+  return PROPOSAL_CAPABILITIES.find((capability) => capability.id === id) ?? null;
+}
+var PROPOSAL_IDS = PROPOSAL_CAPABILITIES.map((capability) => capability.id);
+async function createProposal(deps, input) {
+  const capability = findCapability(input.capabilityId);
+  if (!capability) return { ok: false, proposal: null, reason: "that capability is not executable by the assistant" };
+  if (!input.client) return { ok: false, proposal: null, reason: "the proposal store is unavailable" };
+  for (const field of capability.required) {
+    const value = input.args[field];
+    if (value === void 0 || value === null || String(value).trim() === "") {
+      return { ok: false, proposal: null, reason: `the request is missing ${field}` };
+    }
+  }
+  const args = {};
+  for (const field of capability.required) args[field] = input.args[field];
+  if (input.args.title !== void 0) args.title = asText(input.args.title, 120);
+  const createdAt = nowIso();
+  const expiresAt = new Date(Date.now() + TTL_MS2).toISOString();
+  const id = proposalId();
+  try {
+    const row = await input.client.create({
+      proposal_id: id,
+      user_id: input.userId,
+      chat_id: input.chatId,
+      conversation_id: input.conversationId,
+      capability_id: capability.id,
+      engine: capability.engine,
+      target_chat_id: asNumber(args.destChatId ?? args.chatId ?? args.sourceChatId),
+      args_json: JSON.stringify(args),
+      args_hash: hashArgs(args),
+      risk: capability.risk,
+      state: "PENDING",
+      created_at: createdAt,
+      expires_at: expiresAt,
+      idempotency_key: `${capability.id}:${input.userId}:${hashArgs(args)}`
+    });
+    return { ok: true, proposal: mapProposal(row), reason: "" };
+  } catch {
+    return { ok: false, proposal: null, reason: "the proposal could not be stored" };
+  }
+}
+async function loadProposal(client, id) {
+  if (!client) return null;
+  try {
+    const page = await client.filter({ proposal_id: id }, { limit: 1 });
+    const row = (page.items ?? [])[0];
+    return row ? mapProposal(row) : null;
+  } catch {
+    return null;
+  }
+}
+async function patchProposal(client, row, patch) {
+  try {
+    await client.update(row.id, patch);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function confirmProposal(deps, input) {
+  const client = input.client;
+  if (!client) return { ok: false, state: "FAILED", detail: "the proposal store is unavailable", journalRef: "" };
+  const proposal = await loadProposal(client, input.proposalId);
+  if (!proposal) return { ok: false, state: "FAILED", detail: "that proposal does not exist", journalRef: "" };
+  if (proposal.userId !== input.userId) {
+    return { ok: false, state: proposal.state, detail: "this proposal belongs to another user", journalRef: "" };
+  }
+  if (proposal.state !== "PENDING") {
+    return { ok: false, state: proposal.state, detail: `this proposal is already ${proposal.state.toLowerCase()}`, journalRef: proposal.journalRef };
+  }
+  if (Date.parse(proposal.expiresAt) <= Date.now()) {
+    await patchProposal(client, proposal, { state: "EXPIRED", note: "expired before confirmation" });
+    return { ok: false, state: "EXPIRED", detail: "this proposal expired, ask again for a fresh one", journalRef: "" };
+  }
+  if (hashArgs(proposal.args) !== proposal.argsHash) {
+    await patchProposal(client, proposal, { state: "CANCELLED", note: "arguments changed after the proposal was stored" });
+    return { ok: false, state: "CANCELLED", detail: "the stored proposal was altered, so it was refused", journalRef: "" };
+  }
+  const capability = findCapability(proposal.capabilityId);
+  if (!capability) return { ok: false, state: "FAILED", detail: "that capability is no longer executable", journalRef: "" };
+  if (!input.can(capability.permission)) {
+    await patchProposal(client, proposal, { state: "CANCELLED", note: `permission ${capability.permission} is no longer held` });
+    return { ok: false, state: "CANCELLED", detail: `you no longer hold ${capability.permission}`, journalRef: "" };
+  }
+  await patchProposal(client, proposal, { state: "EXECUTING" });
+  const journalRef = `ai:${proposal.proposalId}`;
+  const outcome = await deps.journal.run(
+    {
+      actionRef: journalRef,
+      updateId: input.updateId ?? null,
+      actorId: input.userId,
+      chatId: proposal.chatId,
+      engine: capability.engine,
+      actionType: capability.id,
+      args: proposal.args,
+      risk: "material",
+      authStatus: input.isOwner ? "super_owner" : "permission",
+      idempotencyKey: proposal.idempotencyKey || journalRef
+    },
+    () => capability.execute({ deps, userId: input.userId, chatId: proposal.chatId, isOwner: input.isOwner }, proposal.args)
+  );
+  const value = outcome.ok ? outcome.value : void 0;
+  const failure2 = outcome.ok ? "" : outcome.error;
+  const state = outcome.ok && value?.ok ? "COMPLETED" : !outcome.ok && outcome.state === "UNCERTAIN" ? "UNCERTAIN" : "FAILED";
+  await patchProposal(client, proposal, {
+    state,
+    executed_at: nowIso(),
+    journal_ref: journalRef,
+    result_json: JSON.stringify(value ?? {}),
+    note: value?.detail ?? failure2 ?? ""
+  });
+  return {
+    ok: state === "COMPLETED",
+    state,
+    detail: value?.detail ?? failure2 ?? "the action did not complete",
+    journalRef
+  };
+}
+async function cancelProposal(client, proposalId2, userId) {
+  if (!client) return { ok: false, detail: "the proposal store is unavailable" };
+  const proposal = await loadProposal(client, proposalId2);
+  if (!proposal) return { ok: false, detail: "that proposal does not exist" };
+  if (proposal.userId !== userId) return { ok: false, detail: "this proposal belongs to another user" };
+  if (proposal.state !== "PENDING") return { ok: false, detail: `this proposal is already ${proposal.state.toLowerCase()}` };
+  const saved = await patchProposal(client, proposal, { state: "CANCELLED", note: "cancelled by the requester" });
+  return { ok: saved, detail: saved ? "cancelled" : "the proposal could not be updated" };
+}
+
 // src/commands/ai.ts
 var MODE_LABEL2 = {
   assistant: "ASSISTANT \u2014 answers and read-only help",
@@ -12525,7 +12823,21 @@ var PROPOSAL_SCHEMA = {
     target: { type: "string" },
     explanation: { type: "string" },
     risk: { type: "string", enum: ["read", "write"] },
-    requires_confirmation: { type: "boolean" }
+    requires_confirmation: { type: "boolean" },
+    capability: { type: "string", enum: PROPOSAL_CAPABILITIES.map((capability) => capability.id) },
+    args: {
+      type: "object",
+      properties: {
+        sourceChatId: { type: "number" },
+        destChatId: { type: "number" },
+        chatId: { type: "number" },
+        name: { type: "string" },
+        keyword: { type: "string" },
+        title: { type: "string" },
+        body: { type: "string" },
+        subject: { type: "string" }
+      }
+    }
   },
   required: ["intent", "engine", "action", "explanation", "risk", "requires_confirmation"]
 };
@@ -12540,8 +12852,8 @@ var SYSTEM_PROMPT = [
 var HISTORY_TURNS = 6;
 function readEnv(key) {
   try {
-    const env = globalThis.Deno?.env;
-    return env?.get(key);
+    const env2 = globalThis.Deno?.env;
+    return env2?.get(key);
   } catch {
     return void 0;
   }
@@ -12655,6 +12967,9 @@ Now answer: ${input.prompt}` : input.prompt;
 function registerAiCommands(bot, deps) {
   const gate = async (ctx) => {
     if (isGroupType(ctx.chat?.type)) return !await denyIfNotGroupStaff(deps, ctx, "/ai");
+    if (ctx.from && deps.config.ownerIds.includes(ctx.from.id)) return true;
+    const profile = ctx.from ? await deps.users.get(ctx.from.id) : null;
+    if (profile && can(parsePlatformRole(profile.role), "ai.use")) return true;
     return !await denyIfNotOwner(deps, ctx, "/ai");
   };
   const isOwner2 = (ctx) => Boolean(ctx.from && deps.config.ownerIds.includes(ctx.from.id));
@@ -12727,6 +13042,54 @@ Choose the single best matching action key from this list, or leave action empty
       const raw = asked2.result.json ?? null;
       const actionKey = typeof raw?.action === "string" ? raw.action : "";
       const known = AI_ACTIONS[actionKey];
+      const capabilityId = typeof raw?.capability === "string" ? raw.capability : "";
+      if (capabilityId && findCapability(capabilityId)) {
+        const proposedArgs = raw?.args ?? {};
+        const created = await createProposal(deps, {
+          client: deps.aiProposals,
+          userId,
+          chatId: ctx.chat?.id ?? null,
+          conversationId,
+          capabilityId,
+          args: proposedArgs
+        });
+        const capability = findCapability(capabilityId);
+        const lines22 = ["\u{1F9E0} <b>NEXUS AI \u2014 action proposal</b>", ""];
+        if (!created.ok || !created.proposal) {
+          lines22.push(`<i>${escapeHtml(created.reason)}</i>`);
+          lines22.push("", "<i>Nothing was executed. Send the request with the missing detail and I will prepare it again.</i>");
+        } else {
+          const proposal2 = created.proposal;
+          lines22.push(`Engine: <b>${escapeHtml(capability.engine)}</b>`);
+          lines22.push(`Action: <b>${escapeHtml(capability.label)}</b>`);
+          for (const line of capability.preview(proposal2.args)) lines22.push(`\xB7 ${escapeHtml(line)}`);
+          lines22.push("", `Risk: <b>${escapeHtml(capability.risk)}</b> \xB7 expires ${escapeHtml(proposal2.expiresAt)}`);
+          if (typeof raw?.explanation === "string" && raw.explanation) lines22.push("", escapeHtml(raw.explanation.slice(0, 300)));
+          lines22.push("", "<b>Nothing has run yet.</b> Confirm to execute, or cancel.");
+        }
+        await recordTurn(deps, {
+          user_id: userId,
+          chat_id: ctx.chat?.id ?? 0,
+          conversation_id: conversationId,
+          role: "assistant",
+          content: created.ok && created.proposal ? `proposal ${capabilityId}` : `proposal refused: ${created.reason}`,
+          engine: `AI(${capabilityId})`,
+          mode,
+          provider: asked2.provider,
+          latency_ms: asked2.result.latencyMs,
+          outcome: created.ok ? "proposal" : "proposal_refused"
+        });
+        await ctx.reply(lines22.join("\n"), {
+          parse_mode: "HTML",
+          reply_markup: created.ok && created.proposal ? {
+            inline_keyboard: [
+              [{ text: "\u2705 Confirm", callback_data: `ai:pc:${created.proposal.proposalId}` }, { text: "\u274C Cancel", callback_data: `ai:px:${created.proposal.proposalId}` }],
+              [{ text: "\u{1F50D} Details", callback_data: `ai:pd:${created.proposal.proposalId}` }, { text: "\u270F\uFE0F Edit", callback_data: `ai:pe:${created.proposal.proposalId}` }]
+            ]
+          } : { inline_keyboard: [[{ text: "\u2B05\uFE0F Back", callback_data: "ai:home" }]] }
+        }).catch(() => void 0);
+        return;
+      }
       const lines2 = ["\u{1F9E0} <b>NEXUS AI \u2014 proposal</b>", ""];
       if (!asked2.result.ok) {
         lines2.push(`<i>Model unavailable (${escapeHtml(asked2.result.errorKind)}).</i>`);
@@ -12938,6 +13301,86 @@ ${escapeHtml(result.errorKind)}${result.error ? ` \u2014 ${escapeHtml(result.err
     const body = result.ok ? result.lines.slice(0, 12).map((line) => `\xB7 ${escapeHtml(line.slice(0, 160))}`).join("\n") : `<i>Unavailable: ${escapeHtml(result.error)}</i>`;
     await ctx.editMessageText(
       [`<b>${escapeHtml(tool.engine)} \xB7 ${escapeHtml(tool.id)}</b>`, "", body, "", `<i>Read-only. Source: ${escapeHtml(tool.id)}</i>`].join("\n"),
+      { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "\u2B05\uFE0F Back", callback_data: "ai:home" }]] } }
+    ).catch(() => void 0);
+  });
+  const roleOf = async (ctx) => {
+    if (isOwner2(ctx)) return "SUPER_OWNER";
+    const profile = ctx.from ? await deps.users.get(ctx.from.id) : null;
+    return parsePlatformRole(profile?.role);
+  };
+  bot.callbackQuery(/^ai:p([cxde]):([a-z0-9]+)$/, async (ctx) => {
+    if (!await gate(ctx)) return;
+    const action = ctx.match[1] ?? "";
+    const id = ctx.match[2] ?? "";
+    const userId = ctx.from.id;
+    const owner = isOwner2(ctx);
+    if (action === "d") {
+      const proposal = await loadProposal(deps.aiProposals, id);
+      await ctx.answerCallbackQuery().catch(() => void 0);
+      if (!proposal) {
+        await ctx.editMessageText("That proposal no longer exists.", {
+          parse_mode: "HTML",
+          reply_markup: { inline_keyboard: [[{ text: "\u2B05\uFE0F Back", callback_data: "ai:home" }]] }
+        }).catch(() => void 0);
+        return;
+      }
+      const capability = findCapability(proposal.capabilityId);
+      const lines = [
+        "\u{1F50D} <b>Proposal details</b>",
+        "",
+        `id: <code>${escapeHtml(proposal.proposalId)}</code>`,
+        `engine: ${escapeHtml(proposal.engine)}`,
+        `action: ${escapeHtml(capability?.label ?? proposal.capabilityId)}`,
+        `state: <b>${escapeHtml(proposal.state)}</b>`,
+        `created: ${escapeHtml(proposal.createdAt)}`,
+        `expires: ${escapeHtml(proposal.expiresAt)}`,
+        "",
+        "<b>Arguments</b>",
+        ...Object.entries(proposal.args).map(([key, value]) => `\xB7 ${escapeHtml(key)}: ${escapeHtml(String(value).slice(0, 120))}`)
+      ];
+      if (proposal.journalRef) lines.push("", `journal: <code>${escapeHtml(proposal.journalRef)}</code>`);
+      if (proposal.note) lines.push(`result: ${escapeHtml(proposal.note.slice(0, 200))}`);
+      await ctx.editMessageText(lines.join("\n"), {
+        parse_mode: "HTML",
+        reply_markup: { inline_keyboard: [[{ text: "\u2B05\uFE0F Back", callback_data: "ai:home" }]] }
+      }).catch(() => void 0);
+      return;
+    }
+    if (action === "e") {
+      const cancelled = await cancelProposal(deps.aiProposals, id, userId);
+      await ctx.answerCallbackQuery({ text: cancelled.ok ? "Cancelled, resend with changes" : cancelled.detail }).catch(() => void 0);
+      await ctx.editMessageText(
+        cancelled.ok ? "\u270F\uFE0F <b>Proposal withdrawn</b>\n\nSend the request again with the changes you want and I will prepare a fresh proposal." : `<i>${escapeHtml(cancelled.detail)}</i>`,
+        { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "\u2B05\uFE0F Back", callback_data: "ai:home" }]] } }
+      ).catch(() => void 0);
+      return;
+    }
+    if (action === "x") {
+      const cancelled = await cancelProposal(deps.aiProposals, id, userId);
+      await ctx.answerCallbackQuery({ text: cancelled.ok ? "Cancelled" : cancelled.detail }).catch(() => void 0);
+      await ctx.editMessageText(
+        cancelled.ok ? "\u274C <b>Proposal cancelled.</b> Nothing ran." : `<i>${escapeHtml(cancelled.detail)}</i>`,
+        { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "\u2B05\uFE0F Back", callback_data: "ai:home" }]] } }
+      ).catch(() => void 0);
+      return;
+    }
+    const role = await roleOf(ctx);
+    const result = await confirmProposal(deps, {
+      client: deps.aiProposals,
+      proposalId: id,
+      userId,
+      isOwner: owner,
+      can: (permission) => can(role, permission)
+    });
+    await ctx.answerCallbackQuery({ text: result.ok ? "Executed" : result.state }).catch(() => void 0);
+    await ctx.editMessageText(
+      [
+        result.ok ? "\u2705 <b>Executed</b>" : `\u26D4 <b>Not executed \u2014 ${escapeHtml(result.state)}</b>`,
+        "",
+        escapeHtml(result.detail),
+        result.journalRef ? `journal: <code>${escapeHtml(result.journalRef)}</code>` : ""
+      ].filter(Boolean).join("\n"),
       { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "\u2B05\uFE0F Back", callback_data: "ai:home" }]] } }
     ).catch(() => void 0);
   });
@@ -13375,6 +13818,162 @@ Mode ${MODE_LABEL3[mode]} \u2014 <i>${escapeHtml(modeDescription(mode))}</i>
   });
 }
 
+// src/lib/invite-crypto.ts
+function env() {
+  const read = (name) => {
+    try {
+      const store = globalThis.Deno?.env;
+      return store?.get(name);
+    } catch {
+      return void 0;
+    }
+  };
+  const previousKeys = {};
+  for (let version = 1; version <= 5; version += 1) {
+    const value = read(`INVITE_ENCRYPTION_KEY_V${version}`);
+    if (value) previousKeys[String(version)] = value;
+  }
+  return { currentKey: read("INVITE_ENCRYPTION_KEY"), currentVersion: read("INVITE_ENCRYPTION_KEY_VERSION") ?? "1", previousKeys };
+}
+function base64ToBytes(value) {
+  const binary = atob(value.trim());
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+function bytesToBase64(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+function keyStatus(config = env()) {
+  if (!config.currentKey) {
+    return { available: false, version: "", reason: "INVITE_ENCRYPTION_KEY is not configured" };
+  }
+  try {
+    const bytes = base64ToBytes(config.currentKey);
+    if (bytes.length !== 32) return { available: false, version: "", reason: "the configured key is not 32 bytes" };
+  } catch {
+    return { available: false, version: "", reason: "the configured key is not valid base64" };
+  }
+  return { available: true, version: config.currentVersion ?? "1", reason: "" };
+}
+async function importKey(raw) {
+  return crypto.subtle.importKey("raw", base64ToBytes(raw), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+function aad(chatId, ref) {
+  return new TextEncoder().encode(`nexus-invite|${chatId}|${ref}`);
+}
+async function sealInvite(plaintext, binding, config = env()) {
+  const status = keyStatus(config);
+  if (!status.available) return { ok: false, sealed: null, reason: status.reason };
+  try {
+    const key = await importKey(config.currentKey);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encrypted = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: aad(binding.chatId, binding.ref), tagLength: 128 },
+      key,
+      new TextEncoder().encode(plaintext)
+    );
+    return {
+      ok: true,
+      sealed: { ciphertext: bytesToBase64(new Uint8Array(encrypted)), iv: bytesToBase64(iv), keyVersion: status.version },
+      reason: ""
+    };
+  } catch (error) {
+    return { ok: false, sealed: null, reason: `encryption failed: ${String(error).slice(0, 80)}` };
+  }
+}
+async function openInvite(sealed, binding, config = env()) {
+  const raw = sealed.keyVersion === (config.currentVersion ?? "1") ? config.currentKey : config.previousKeys?.[sealed.keyVersion];
+  if (!raw) return { ok: false, plaintext: "", reason: `key version ${sealed.keyVersion} is not available` };
+  try {
+    const key = await importKey(raw);
+    const decrypted = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: base64ToBytes(sealed.iv), additionalData: aad(binding.chatId, binding.ref), tagLength: 128 },
+      key,
+      base64ToBytes(sealed.ciphertext)
+    );
+    return { ok: true, plaintext: new TextDecoder().decode(decrypted), reason: "" };
+  } catch {
+    return { ok: false, plaintext: "", reason: "authentication failed" };
+  }
+}
+function makeInviteRef() {
+  const bytes = crypto.getRandomValues(new Uint8Array(9));
+  return `i${bytesToBase64(bytes).replace(/[^A-Za-z0-9]/g, "").slice(0, 12).toLowerCase()}`;
+}
+function mapInvite(row) {
+  return {
+    chatId: Number(row.chat_id ?? 0),
+    ref: String(row.ref ?? ""),
+    name: String(row.name ?? ""),
+    ciphertext: String(row.ciphertext ?? ""),
+    iv: String(row.iv ?? ""),
+    keyVersion: String(row.key_version ?? "1"),
+    createdBy: Number(row.created_by ?? 0),
+    createdAt: String(row.created_at ?? ""),
+    approvalPolicy: String(row.approval_policy ?? "manual"),
+    status: String(row.status ?? "ACTIVE") === "REVOKED" ? "REVOKED" : "ACTIVE"
+  };
+}
+async function storeInvite(client, input) {
+  if (!client) return { ok: false, ref: "", reason: "the invite store is unavailable" };
+  const ref = makeInviteRef();
+  const sealed = await sealInvite(input.link, { chatId: input.chatId, ref });
+  if (!sealed.ok || !sealed.sealed) return { ok: false, ref: "", reason: sealed.reason };
+  try {
+    await client.create({
+      chat_id: input.chatId,
+      ref,
+      name: input.name.slice(0, 60),
+      ciphertext: sealed.sealed.ciphertext,
+      iv: sealed.sealed.iv,
+      key_version: sealed.sealed.keyVersion,
+      created_by: input.createdBy,
+      created_at: (/* @__PURE__ */ new Date()).toISOString(),
+      approval_policy: input.approvalPolicy ?? "manual",
+      status: "ACTIVE"
+    });
+    return { ok: true, ref, reason: "" };
+  } catch {
+    return { ok: false, ref: "", reason: "the invite could not be stored" };
+  }
+}
+async function loadInvite(client, ref) {
+  if (!client) return null;
+  try {
+    const page = await client.filter({ ref }, { limit: 1 });
+    const row = (page.items ?? [])[0];
+    return row ? mapInvite(row) : null;
+  } catch {
+    return null;
+  }
+}
+async function revealInvite(client, ref, tenantChatId) {
+  const record2 = await loadInvite(client, ref);
+  if (!record2) return { ok: false, link: "", reason: "no such invite record" };
+  if (record2.chatId !== tenantChatId) return { ok: false, link: "", reason: "that invite belongs to another community" };
+  if (record2.status === "REVOKED") return { ok: false, link: "", reason: "that invite has been revoked" };
+  const opened = await openInvite(record2, { chatId: record2.chatId, ref: record2.ref });
+  return { ok: opened.ok, link: opened.plaintext, reason: opened.reason };
+}
+async function revokeInvite(client, ref, tenantChatId, actorId) {
+  if (!client) return { ok: false, reason: "the invite store is unavailable" };
+  const record2 = await loadInvite(client, ref);
+  if (!record2) return { ok: false, reason: "no such invite record" };
+  if (record2.chatId !== tenantChatId) return { ok: false, reason: "that invite belongs to another community" };
+  try {
+    const page = await client.filter({ ref }, { limit: 1 });
+    const id = String((page.items ?? [])[0]?.id ?? "");
+    if (!id) return { ok: false, reason: "no such invite record" };
+    await client.update(id, { status: "REVOKED", revoked_at: (/* @__PURE__ */ new Date()).toISOString(), revoked_by: actorId });
+    return { ok: true, reason: "" };
+  } catch {
+    return { ok: false, reason: "the invite could not be revoked" };
+  }
+}
+
 // src/lib/gate.ts
 var REQUEST_TTL_MS = 24 * 60 * 60 * 1e3;
 function canAutoApprove(policy, options) {
@@ -13654,11 +14253,59 @@ function registerGateCommands(bot, deps) {
       return;
     }
     const link = outcome.value;
-    await ctx.reply(
-      `\u{1F517} Join-request link created (name <code>${escapeHtml(name)}</code>).
+    const cryptoStatus = keyStatus();
+    if (!cryptoStatus.available) {
+      await ctx.reply(
+        `\u{1F517} Join-request link created (name <code>${escapeHtml(name)}</code>).
 <code>${escapeHtml(link.invite_link ?? "")}</code>
 
 <i>This link is shown once and is not stored by the bot. Anyone who joins through it appears under Pending.</i>`,
+        { parse_mode: "HTML" }
+      ).catch(() => void 0);
+      return;
+    }
+    const stored = await storeInvite(deps.inviteLinks, {
+      chatId,
+      name,
+      link: link.invite_link ?? "",
+      createdBy: ctx.from?.id ?? 0
+    });
+    await ctx.reply(
+      stored.ok ? `\u{1F517} Join-request link created (name <code>${escapeHtml(name)}</code>).
+Reference <code>${escapeHtml(stored.ref)}</code>
+
+<i>The link is stored encrypted with AES-256-GCM. Use Show to reveal it and Revoke to disable the record.</i>` : `\u{1F517} Join-request link created (name <code>${escapeHtml(name)}</code>).
+<code>${escapeHtml(link.invite_link ?? "")}</code>
+
+<i>Not stored: ${escapeHtml(stored.reason)}. Copy it now.</i>`,
+      {
+        parse_mode: "HTML",
+        reply_markup: stored.ok ? { inline_keyboard: [[{ text: "\u{1F441} Show link", callback_data: `ga:show:${stored.ref}` }, { text: "\u{1F6AB} Revoke", callback_data: `ga:rev:${stored.ref}` }]] } : void 0
+      }
+    ).catch(() => void 0);
+  });
+  bot.callbackQuery(/^ga:(show|rev):([a-z0-9]+)$/, async (ctx) => {
+    const chatId = ctx.chat?.id ?? ctx.callbackQuery.message?.chat.id;
+    const scope = ctx.callbackQuery.message?.chat.type;
+    if (!chatId || !scope || !isGroupType(scope)) return ctx.answerCallbackQuery().catch(() => void 0);
+    if (await denyIfNotGroupStaff(deps, ctx, "invite link")) return;
+    const action = ctx.match[1] ?? "";
+    const ref = ctx.match[2] ?? "";
+    if (action === "show") {
+      const revealed = await revealInvite(deps.inviteLinks, ref, chatId);
+      await ctx.answerCallbackQuery({ text: revealed.ok ? "Revealed" : revealed.reason }).catch(() => void 0);
+      await ctx.reply(
+        revealed.ok ? `\u{1F517} <code>${escapeHtml(revealed.link)}</code>
+
+<i>Revealed for this administrator only.</i>` : `\u26D4 ${escapeHtml(revealed.reason)}`,
+        { parse_mode: "HTML" }
+      ).catch(() => void 0);
+      return;
+    }
+    const revoked = await revokeInvite(deps.inviteLinks, ref, chatId, ctx.from?.id ?? 0);
+    await ctx.answerCallbackQuery({ text: revoked.ok ? "Revoked" : revoked.reason }).catch(() => void 0);
+    await ctx.reply(
+      revoked.ok ? "\u{1F6AB} Invite record revoked. The stored link can no longer be revealed." : `\u26D4 ${escapeHtml(revoked.reason)}`,
       { parse_mode: "HTML" }
     ).catch(() => void 0);
   });
@@ -14028,5 +14675,8 @@ function createBot(deps, options = {}) {
   return bot;
 }
 export {
-  createBot
+  createBot,
+  keyStatus,
+  openInvite,
+  sealInvite
 };

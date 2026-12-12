@@ -6,6 +6,7 @@
 import type { BotDeps } from "../../types";
 import { StudioRepository } from "../../lib/studio";
 import { SupportRepository } from "../../lib/support";
+import { resolveRule, resolveTarget, revalidateTarget, type DirectoryEntry, type RuleEntry } from "./targets";
 
 export interface ProposalClient {
   filter(query: Record<string, unknown>, options?: { limit?: number; sort?: string }): Promise<{ items?: Array<Record<string, unknown>> }>;
@@ -105,6 +106,10 @@ export interface CapabilitySpec {
   risk: "write";
   /** Required string/number fields, validated before a proposal is stored. */
   required: string[];
+  /** Fields that hold a chat id. Only the resolver may fill these. */
+  targets: Array<{ field: string; role: "source" | "destination" | "scope" }>;
+  /** Fields that hold a forwarding rule id, resolved from stored routes. */
+  ruleFields?: string[];
   /** Human-readable preview lines. */
   preview: (args: Record<string, unknown>) => string[];
   execute: (ctx: ExecuteContext, args: Record<string, unknown>) => Promise<{ ok: boolean; detail: string; ref?: string }>;
@@ -126,12 +131,34 @@ function asNumber(value: unknown): number | null {
  */
 export const PROPOSAL_CAPABILITIES: CapabilitySpec[] = [
   {
+    id: "relay.pause",
+    engine: "RELAY",
+    label: "Pause a forwarding rule",
+    permission: "relay.manage",
+    risk: "write",
+    required: ["routeId"],
+    targets: [],
+    ruleFields: ["routeId"],
+    preview: (args) => [`rule: ${String(args.routeId)}`, "state after this action: DISABLED"],
+    execute: async (ctx, args) => {
+      const routeId = asText(args.routeId, 40);
+      if (routeId === "") return { ok: false, detail: "no rule was identified" };
+      const route = await ctx.deps.forwardRoutes.byRouteId(routeId).catch(() => null);
+      if (!route) return { ok: false, detail: "that rule no longer exists" };
+      if (!route.enabled) return { ok: true, detail: `rule ${routeId} was already disabled`, ref: routeId };
+      const patched = await ctx.deps.forwardRoutes.patch(routeId, { enabled: false }, ctx.userId);
+      if (!patched) return { ok: false, detail: "the rule could not be updated" };
+      return { ok: true, detail: `rule ${routeId} is now DISABLED`, ref: routeId };
+    },
+  },
+  {
     id: "relay.create_paused",
     engine: "RELAY",
     label: "Create a forwarding rule (starts paused)",
     permission: "relay.manage",
     risk: "write",
     required: ["sourceChatId", "destChatId", "name"],
+    targets: [{ field: "sourceChatId", role: "source" }, { field: "destChatId", role: "destination" }],
     preview: (args) => [
       `source: ${String(args.sourceChatId)}`,
       `destination: ${String(args.destChatId)}`,
@@ -166,6 +193,7 @@ export const PROPOSAL_CAPABILITIES: CapabilitySpec[] = [
     permission: "flow.manage",
     risk: "write",
     required: ["chatId", "name", "keyword"],
+    targets: [{ field: "chatId", role: "scope" }],
     preview: (args) => [
       `community: ${String(args.chatId)}`,
       `name: ${String(args.name)}`,
@@ -200,6 +228,7 @@ export const PROPOSAL_CAPABILITIES: CapabilitySpec[] = [
     permission: "studio.publish",
     risk: "write",
     required: ["destChatId", "body"],
+    targets: [{ field: "destChatId", role: "destination" }],
     preview: (args) => [
       `destination: ${String(args.destChatId)}`,
       `title: ${String(args.title ?? "(none)")}`,
@@ -223,6 +252,7 @@ export const PROPOSAL_CAPABILITIES: CapabilitySpec[] = [
     permission: "support.manage",
     risk: "write",
     required: ["subject", "body"],
+    targets: [],
     preview: (args) => [`subject: ${asText(args.subject, 120)}`, `body: ${asText(args.body, 200)}`],
     execute: async (ctx, args) => {
       const subject = asText(args.subject, 120);
@@ -246,6 +276,10 @@ export interface CreateResult {
   ok: boolean;
   proposal: ProposalRow | null;
   reason: string;
+  /** Populated when several communities match: the user must choose, nothing is executable yet. */
+  candidates: DirectoryEntry[];
+  /** Populated when several forwarding rules match, for the same reason. */
+  ruleCandidates: RuleEntry[];
 }
 
 /** Validates a capability and its arguments, then stores a PENDING proposal. */
@@ -258,20 +292,60 @@ export async function createProposal(
     conversationId: string;
     capabilityId: string;
     args: Record<string, unknown>;
+    /** The caller's own words: the only source the target resolver reads names from. */
+    text?: string;
   },
 ): Promise<CreateResult> {
   const capability = findCapability(input.capabilityId);
-  if (!capability) return { ok: false, proposal: null, reason: "that capability is not executable by the assistant" };
-  if (!input.client) return { ok: false, proposal: null, reason: "the proposal store is unavailable" };
-  for (const field of capability.required) {
-    const value = input.args[field];
-    if (value === undefined || value === null || String(value).trim() === "") {
-      return { ok: false, proposal: null, reason: `the request is missing ${field}` };
-    }
-  }
+  if (!capability) return { ok: false, proposal: null, reason: "that capability is not executable by the assistant", candidates: [], ruleCandidates: [] };
+  if (!input.client) return { ok: false, proposal: null, reason: "the proposal store is unavailable", candidates: [], ruleCandidates: [] };
+
   const args: Record<string, unknown> = {};
   for (const field of capability.required) args[field] = input.args[field];
   if (input.args.title !== undefined) args.title = asText(input.args.title, 120);
+
+  // Targets come from the resolver, never from the model. A model-supplied id is only a claim that
+  // the directory has to confirm; an unresolvable or ambiguous target stops the proposal here.
+  for (const target of capability.targets) {
+    const resolved = await resolveTarget({
+      deps,
+      text: input.text ?? "",
+      role: target.role,
+      claimedId: input.args[target.field],
+      currentChatId: input.chatId,
+    });
+    if (resolved.status === "ambiguous") {
+      return {
+        ok: false,
+        proposal: null,
+        reason: resolved.reason,
+        candidates: resolved.candidates,
+        ruleCandidates: [],
+      };
+    }
+    if (resolved.status === "unresolved") {
+      return { ok: false, proposal: null, reason: resolved.reason, candidates: [], ruleCandidates: [] };
+    }
+    args[target.field] = resolved.target.chatId;
+  }
+
+  for (const field of capability.ruleFields ?? []) {
+    const resolvedRule = await resolveRule(deps, { text: input.text ?? "", claimedId: input.args[field] });
+    if (resolvedRule.status === "ambiguous") {
+      return { ok: false, proposal: null, reason: resolvedRule.reason, candidates: [], ruleCandidates: resolvedRule.candidates };
+    }
+    if (resolvedRule.status === "unresolved") {
+      return { ok: false, proposal: null, reason: resolvedRule.reason, candidates: [], ruleCandidates: [] };
+    }
+    args[field] = resolvedRule.rule.routeId;
+  }
+
+  for (const field of capability.required) {
+    const value = args[field];
+    if (value === undefined || value === null || String(value).trim() === "" || (field.endsWith("ChatId") && Number(value) === 0)) {
+      return { ok: false, proposal: null, reason: `the request is missing ${field}`, candidates: [], ruleCandidates: [] };
+    }
+  }
   const createdAt = nowIso();
   const expiresAt = new Date(Date.now() + TTL_MS).toISOString();
   const id = proposalId();
@@ -292,10 +366,85 @@ export async function createProposal(
       expires_at: expiresAt,
       idempotency_key: `${capability.id}:${input.userId}:${hashArgs(args)}`,
     });
-    return { ok: true, proposal: mapProposal(row as Record<string, unknown>), reason: "" };
+    return { ok: true, proposal: mapProposal(row as Record<string, unknown>), reason: "", candidates: [], ruleCandidates: [] };
   } catch {
-    return { ok: false, proposal: null, reason: "the proposal could not be stored" };
+    return { ok: false, proposal: null, reason: "the proposal could not be stored", candidates: [], ruleCandidates: [] };
   }
+}
+
+/**
+ * Stores a proposal that still needs a target choice. It is not executable: the state is
+ * NEEDS_TARGET, and binding a target recomputes the argument hash before it can become PENDING.
+ */
+export async function createPendingTarget(
+  client: ProposalClient | undefined,
+  input: {
+    userId: number;
+    chatId: number | null;
+    conversationId: string;
+    capabilityId: string;
+    args: Record<string, unknown>;
+  },
+): Promise<ProposalRow | null> {
+  const capability = findCapability(input.capabilityId);
+  if (!client || !capability) return null;
+  const args: Record<string, unknown> = {};
+  for (const field of capability.required) args[field] = input.args[field];
+  if (input.args.title !== undefined) args.title = asText(input.args.title, 120);
+  const id = proposalId();
+  try {
+    const row = await client.create({
+      proposal_id: id,
+      user_id: input.userId,
+      chat_id: input.chatId,
+      conversation_id: input.conversationId,
+      capability_id: capability.id,
+      engine: capability.engine,
+      args_json: JSON.stringify(args),
+      args_hash: hashArgs(args),
+      risk: capability.risk,
+      state: "NEEDS_TARGET",
+      created_at: nowIso(),
+      expires_at: new Date(Date.now() + TTL_MS).toISOString(),
+      idempotency_key: `${capability.id}:${input.userId}:${hashArgs(args)}`,
+    });
+    return mapProposal(row as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
+/** Binds a chosen community to a NEEDS_TARGET proposal and makes it confirmable. */
+export async function bindTarget(
+  deps: BotDeps,
+  client: ProposalClient | undefined,
+  input: { proposalId: string; userId: number; chatId: number },
+): Promise<{ ok: boolean; proposal: ProposalRow | null; reason: string }> {
+  if (!client) return { ok: false, proposal: null, reason: "the proposal store is unavailable" };
+  const proposal = await loadProposal(client, input.proposalId);
+  if (!proposal) return { ok: false, proposal: null, reason: "that proposal does not exist" };
+  if (proposal.userId !== input.userId) return { ok: false, proposal: null, reason: "this proposal belongs to another user" };
+  if (proposal.state !== "NEEDS_TARGET") return { ok: false, proposal: null, reason: `this proposal is ${proposal.state.toLowerCase()}` };
+  const capability = findCapability(proposal.capabilityId);
+  if (!capability) return { ok: false, proposal: null, reason: "that capability is no longer executable" };
+  const role = capability.targets[0]?.role ?? "scope";
+  const resolved = await resolveTarget({ deps, text: "", role, claimedId: input.chatId, currentChatId: input.chatId });
+  if (resolved.status !== "resolved") {
+    return { ok: false, proposal: null, reason: resolved.status === "ambiguous" ? resolved.reason : resolved.reason };
+  }
+  const args = { ...proposal.args };
+  for (const target of capability.targets) args[target.field] = resolved.target.chatId;
+  const updated: ProposalRow = { ...proposal, args, argsHash: hashArgs(args), state: "PENDING" };
+  const saved = await patchProposal(client, proposal, {
+    args_json: JSON.stringify(args),
+    args_hash: updated.argsHash,
+    state: "PENDING",
+    target_chat_id: resolved.target.chatId,
+    note: `target bound to ${resolved.target.title}`,
+  });
+  return saved
+    ? { ok: true, proposal: updated, reason: "" }
+    : { ok: false, proposal: null, reason: "the proposal could not be updated" };
 }
 
 export async function loadProposal(client: ProposalClient | undefined, id: string): Promise<ProposalRow | null> {
@@ -360,6 +509,26 @@ export async function confirmProposal(
   }
   const capability = findCapability(proposal.capabilityId);
   if (!capability) return { ok: false, state: "FAILED", detail: "that capability is no longer executable", journalRef: "" };
+  for (const field of capability.ruleFields ?? []) {
+    const routeId = String(proposal.args[field] ?? "");
+    const stillThere = await deps.forwardRoutes.byRouteId(routeId).catch(() => null);
+    if (!stillThere) {
+      await patchProposal(client, proposal, { state: "CANCELLED", note: `rule ${routeId} no longer exists` });
+      return { ok: false, state: "CANCELLED", detail: `rule ${routeId} no longer exists`, journalRef: "" };
+    }
+  }
+  for (const target of capability.targets) {
+    const chatId = Number(proposal.args[target.field] ?? 0);
+    if (!Number.isFinite(chatId) || chatId === 0) {
+      await patchProposal(client, proposal, { state: "CANCELLED", note: `target ${target.field} was never resolved` });
+      return { ok: false, state: "CANCELLED", detail: "the stored target is not valid, so nothing ran", journalRef: "" };
+    }
+    const stillValid = await revalidateTarget(deps, chatId, target.role);
+    if (!stillValid.ok) {
+      await patchProposal(client, proposal, { state: "CANCELLED", note: stillValid.reason });
+      return { ok: false, state: "CANCELLED", detail: stillValid.reason, journalRef: "" };
+    }
+  }
   if (!input.can(capability.permission)) {
     await patchProposal(client, proposal, { state: "CANCELLED", note: `permission ${capability.permission} is no longer held` });
     return { ok: false, state: "CANCELLED", detail: `you no longer hold ${capability.permission}`, journalRef: "" };

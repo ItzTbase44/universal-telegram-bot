@@ -194,6 +194,12 @@ const deps = {
       const row = store("TelegramForwardRoute").find((entry) => String(entry.route_id) === String(routeId));
       return row ? { routeId: String(row.route_id), name: String(row.name ?? ""), sourceChatId: Number(row.source_chat_id), destChatId: Number(row.dest_chat_id), enabled: Boolean(row.enabled) } : null;
     },
+    async patch(routeId, patch) {
+      const row = store("TelegramForwardRoute").find((entry) => String(entry.route_id) === String(routeId));
+      if (!row) return null;
+      Object.assign(row, patch);
+      return { routeId: String(row.route_id), name: String(row.name ?? ""), sourceChatId: Number(row.source_chat_id), destChatId: Number(row.dest_chat_id), enabled: Boolean(row.enabled) };
+    },
     async all(limit = 100) {
       return store("TelegramForwardRoute").slice(0, limit).map((row) => ({
         routeId: String(row.route_id), name: String(row.name ?? ""), sourceChatId: Number(row.source_chat_id),
@@ -274,6 +280,12 @@ const deps = {
     async byRouteId(routeId) {
       const row = store("TelegramForwardRoute").find((entry) => String(entry.route_id) === String(routeId));
       return row ? { routeId: String(row.route_id), name: String(row.name ?? ""), sourceChatId: Number(row.source_chat_id), destChatId: Number(row.dest_chat_id), enabled: Boolean(row.enabled) } : null;
+    },
+    async patch(routeId, patch) {
+      const row = store("TelegramForwardRoute").find((entry) => String(entry.route_id) === String(routeId));
+      if (!row) return null;
+      Object.assign(row, patch);
+      return { routeId: String(row.route_id), name: String(row.name ?? ""), sourceChatId: Number(row.source_chat_id), destChatId: Number(row.dest_chat_id), enabled: Boolean(row.enabled) };
     },
     async all(limit = 100) {
       return store("TelegramForwardRoute").slice(0, limit).map((row) => ({
@@ -756,6 +768,119 @@ const draftsBeforeRevoke = store("TelegramStudioPost").length;
 await dispatch(callbackUpdate(`ai:pc:${premiumRow.proposal_id}`, PRIVATE, TESTER));
 check("missing engine permission blocks execution", store("TelegramStudioPost").length === draftsBeforeRevoke);
 check("revocation recorded as cancelled", String(store("TelegramAiProposal").slice(-1)[0]?.state) === "CANCELLED");
+users.set(OWNER, { ...users.get(OWNER), aiMode: "assistant" });
+
+console.log("NEXUS AI PRO: the model never decides a chat id");
+const proposalCount = () => store("TelegramAiProposal").length;
+
+nativeAiProposal = {
+  intent: "post", engine: "STUDIO", action: "studio.compose", capability: "studio.create_draft",
+  args: { destChatId: 0, body: "zero target draft", title: "d" },
+  explanation: "draft", risk: "write", requires_confirmation: true,
+};
+users.set(OWNER, { ...users.get(OWNER), aiMode: "copilot" });
+const beforeZero = proposalCount();
+await dispatch(commandUpdate("/ai prepare a draft", PRIVATE));
+check("a zero target is refused, no proposal stored", proposalCount() === beforeZero);
+
+nativeAiProposal = {
+  intent: "post", engine: "STUDIO", action: "studio.compose", capability: "studio.create_draft",
+  args: { destChatId: -1009999999999, body: "unknown target", title: "d" },
+  explanation: "draft", risk: "write", requires_confirmation: true,
+};
+await dispatch(commandUpdate("/ai prepare a draft", PRIVATE));
+check("an unknown chat id is refused", proposalCount() === beforeZero);
+check("the refusal is explained", calls.some((call) => String(call.payload?.text ?? "").includes("not a community this bot administers")));
+
+// The model omits the id entirely; the resolver finds the channel from the caller's words.
+nativeAiProposal = {
+  intent: "post", engine: "STUDIO", action: "studio.compose", capability: "studio.create_draft",
+  args: { body: "resolved draft", title: "r" },
+  explanation: "draft", risk: "write", requires_confirmation: true,
+};
+await dispatch(commandUpdate("/ai prepare a draft for Itz Adda channel", PRIVATE));
+const resolvedRow = store("TelegramAiProposal").slice(-1)[0];
+check("the resolver fills the real destination", JSON.parse(String(resolvedRow?.args_json ?? "{}")).destChatId === -1003911836508);
+check("the resolved proposal is confirmable", resolvedRow?.state === "PENDING");
+
+// Two communities whose names both match: the user must choose, nothing is executable yet.
+// A second community with the same title: the person must choose, the server must not guess.
+store("TelegramChannel").push({ id: "ch-2", chat_id: -1003911836509, title: "Itz Adda", status: "ACTIVE" });
+nativeAiProposal = {
+  intent: "post", engine: "STUDIO", action: "studio.compose", capability: "studio.create_draft",
+  args: { body: "ambiguous draft", title: "a" },
+  explanation: "draft", risk: "write", requires_confirmation: true,
+};
+const beforeAmbiguous = proposalCount();
+await dispatch(commandUpdate("/ai prepare a draft for Itz Adda", PRIVATE));
+const ambiguousRow = store("TelegramAiProposal").slice(-1)[0];
+check("ambiguous target is not executable", ambiguousRow?.state === "NEEDS_TARGET");
+check("selection controls are offered", calls.some((call) => JSON.stringify(call.payload?.reply_markup ?? "").includes("ai:tg:")));
+const draftsBeforeBind = store("TelegramStudioPost").length;
+await dispatch(callbackUpdate(`ai:pc:${ambiguousRow?.proposal_id}`));
+check("a NEEDS_TARGET proposal cannot be confirmed", store("TelegramStudioPost").length === draftsBeforeBind);
+await dispatch(callbackUpdate(`ai:tg:${ambiguousRow?.proposal_id}:-1003911836508`));
+check("binding a target makes it pending", store("TelegramAiProposal").slice(-1)[0]?.state === "PENDING");
+check("the bound id is the chosen one", JSON.parse(String(store("TelegramAiProposal").slice(-1)[0]?.args_json ?? "{}")).destChatId === -1003911836508);
+check("ambiguous attempt stored exactly one row", proposalCount() === beforeAmbiguous + 1);
+
+console.log("NEXUS AI PRO: proposal store failure is reported, never swallowed");
+const realProposals = deps.aiProposals;
+deps.aiProposals = { filter: async () => ({ items: [] }), create: async () => { throw new Error("db down"); }, update: async () => ({}) };
+nativeAiProposal = {
+  intent: "post", engine: "STUDIO", action: "studio.compose", capability: "studio.create_draft",
+  args: { body: "store down", title: "s" },
+  explanation: "draft", risk: "write", requires_confirmation: true,
+};
+await dispatch(commandUpdate("/ai prepare a draft", PRIVATE));
+// Drop the duplicate so the name resolves again, then make storage itself fail.
+store("TelegramChannel").splice(store("TelegramChannel").findIndex((row) => row.id === "ch-2"), 1);
+const storeReply = calls.filter((call) => call.method === "sendMessage").map((call) => String(call.payload?.text ?? "")).pop() ?? "";
+check("a storage failure stores nothing", store("TelegramAiProposal").filter((row) => row.state === "PENDING").length === 2);
+check("a storage failure never claims execution", storeReply.includes("Nothing was executed") && !storeReply.includes("✅"));
+deps.aiProposals = realProposals;
+users.set(OWNER, { ...users.get(OWNER), aiMode: "assistant" });
+
+console.log("NEXUS AI PRO: real directory casing and title wording");
+store("TelegramChannel").push({ id: "ch-lc", chat_id: -1003911836510, title: "Itz Adda Channel", status: "active" });
+nativeAiProposal = {
+  intent: "post", engine: "STUDIO", action: "studio.compose", capability: "studio.create_draft",
+  args: { body: "wording draft", title: "w" },
+  explanation: "draft", risk: "write", requires_confirmation: true,
+};
+users.set(OWNER, { ...users.get(OWNER), aiMode: "copilot" });
+await dispatch(commandUpdate("/ai prepare a draft for Itz Adda Channel", PRIVATE));
+const wordingRow = store("TelegramAiProposal").slice(-1)[0];
+check("lowercase stored status still resolves", wordingRow?.state === "PENDING");
+check("the longer title wins the match", JSON.parse(String(wordingRow?.args_json ?? "{}")).destChatId === -1003911836510);
+store("TelegramChannel").splice(store("TelegramChannel").findIndex((row) => row.id === "ch-lc"), 1);
+users.set(OWNER, { ...users.get(OWNER), aiMode: "assistant" });
+
+console.log("NEXUS AI PRO: rule ids are resolved from stored routes");
+users.set(OWNER, { ...users.get(OWNER), aiMode: "copilot" });
+nativeAiProposal = {
+  intent: "pause", engine: "RELAY", action: "relay.pause", capability: "relay.pause",
+  args: { routeId: "r9" }, explanation: "pause the rule", risk: "write", requires_confirmation: true,
+};
+const beforeRule = store("TelegramAiProposal").length;
+await dispatch(commandUpdate("/ai pause rule r1", PRIVATE));
+check("an invented rule id is refused", store("TelegramAiProposal").length === beforeRule);
+
+nativeAiProposal = {
+  intent: "pause", engine: "RELAY", action: "relay.pause", capability: "relay.pause",
+  args: {}, explanation: "pause the rule", risk: "write", requires_confirmation: true,
+};
+await dispatch(commandUpdate("/ai pause rule r1", PRIVATE));
+const pauseRow = store("TelegramAiProposal").slice(-1)[0];
+check("the real rule id was resolved", JSON.parse(String(pauseRow?.args_json ?? "{}")).routeId === "r1");
+check("the pause proposal is pending", pauseRow?.state === "PENDING");
+
+// The rule is enabled in the fixture, so confirming must actually disable it.
+const routeRow = store("TelegramForwardRoute").find((row) => row.route_id === "r1");
+routeRow.enabled = true;
+await dispatch(callbackUpdate(`ai:pc:${pauseRow.proposal_id}`));
+check("confirming paused the real rule", routeRow.enabled === false);
+check("the pause is recorded as completed", store("TelegramAiProposal").slice(-1)[0]?.state === "COMPLETED");
 users.set(OWNER, { ...users.get(OWNER), aiMode: "assistant" });
 
 console.log("unmatched command is not silently swallowed");

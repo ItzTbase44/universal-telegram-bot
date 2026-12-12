@@ -306,3 +306,45 @@ Not implemented. No durable timer exists in this runtime, and isolate-local time
 webhook invocation, so scheduled forwarding, scheduled publishing, recurring reports and automatic
 Night Mode remain disabled and unadvertised. The intended path is a Base44 scheduled workflow that
 calls an authenticated job endpoint with a claim-and-journal loop; that is design, not delivered.
+
+## 0.9.12 (2026-12-12) — target resolution, native scheduler, live encryption
+
+Hash 35c72a09656c9820, 464,897 bytes, manifest 018f404cf622ebef, 1581 tests / 40 suites, typecheck
+clean, deployed.
+
+### P0 target resolution, root cause and fix
+The model was the source of `destChatId`, so a placeholder 0 became a stored target. New
+src/modules/ai/targets.ts is the only place a chat id is derived: it scores the caller's own words
+against the real directory, requires a single best match, compares status case-insensitively (the
+stored rows say "active", not "ACTIVE"), treats 0/empty as a placeholder rather than a claim, refuses
+a non-zero id the directory does not know, and returns candidates instead of guessing when two
+communities tie. Rule ids go through resolveRule with the same discipline. The resolved id and the
+validated arguments are hashed into args_hash, and Confirm revalidates the target and the rule before
+executing.
+
+Live proof: the request "prepare a channel post draft for Itz Adda about the December update" stored
+`destChatId -1003911836508`, the real channel, although the model supplied 0.
+
+### Confirmed execution, live
+Confirming that proposal produced state COMPLETED, journal `ai:pmxkr160bxa89`, a real Studio row with
+status DRAFT (never published) at dest -1003911836508. Replaying the same confirmation left the draft
+count unchanged. A stale pre-fix proposal with destChatId 0 was cancelled rather than left pending.
+
+### Base44-native scheduler, demonstrated
+Entity TelegramScheduledJob, function nexusSchedulerTick (401 without a user, 403 unless admin, then
+service role), and workflow "NEXUS Scheduler Tick" (*/5 * * * * Asia/Riyadh) invoking it.
+Evidence, with no Telegram traffic involved: job `diag-accept-1` persisted PENDING at 18:18, the
+workflow fired at 18:20:01 UTC, the job was claimed (claim ref recorded, attempts 1) and COMPLETED at
+18:20:02 with a result row. The 18:25 tick did not re-run it. A `studio.publish` job became PAUSED
+with the reason recorded, and a job dated ten minutes ahead stayed PENDING. Consequential job types
+are refused by design because the claim is write-then-read-back, not compare-and-set.
+
+### Invite encryption active
+INVITE_ENCRYPTION_KEY is configured through the platform secret store (the sandbox .env does not
+reach the runtime; a probe proved that, so the secret form was used). `/ping` for an owner now runs a
+real self-test and records it durably: `encryption active (key v1) · round trip passed`, with the
+wrong-tenant decrypt rejected. The key is never printed.
+
+### New this build
+- `relay.pause` write capability with server-side rule resolution.
+- CAPABILITY_MATRIX.md rewritten with per-requirement evidence and the four external prerequisites.

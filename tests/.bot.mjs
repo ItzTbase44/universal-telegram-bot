@@ -2202,22 +2202,198 @@ function missingConfig(config) {
   return missing;
 }
 
+// src/lib/invite-crypto.ts
+function env() {
+  const read = (name) => {
+    try {
+      const store = globalThis.Deno?.env;
+      return store?.get(name);
+    } catch {
+      return void 0;
+    }
+  };
+  const previousKeys = {};
+  for (let version = 1; version <= 5; version += 1) {
+    const value = read(`INVITE_ENCRYPTION_KEY_V${version}`);
+    if (value) previousKeys[String(version)] = value;
+  }
+  return { currentKey: read("INVITE_ENCRYPTION_KEY"), currentVersion: read("INVITE_ENCRYPTION_KEY_VERSION") ?? "1", previousKeys };
+}
+function base64ToBytes(value) {
+  const binary = atob(value.trim());
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+function bytesToBase64(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+function keyStatus(config = env()) {
+  if (!config.currentKey) {
+    return { available: false, version: "", reason: "INVITE_ENCRYPTION_KEY is not configured" };
+  }
+  try {
+    const bytes = base64ToBytes(config.currentKey);
+    if (bytes.length !== 32) return { available: false, version: "", reason: "the configured key is not 32 bytes" };
+  } catch {
+    return { available: false, version: "", reason: "the configured key is not valid base64" };
+  }
+  return { available: true, version: config.currentVersion ?? "1", reason: "" };
+}
+async function importKey(raw) {
+  return crypto.subtle.importKey("raw", base64ToBytes(raw), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+function aad(chatId, ref) {
+  return new TextEncoder().encode(`nexus-invite|${chatId}|${ref}`);
+}
+async function sealInvite(plaintext, binding, config = env()) {
+  const status = keyStatus(config);
+  if (!status.available) return { ok: false, sealed: null, reason: status.reason };
+  try {
+    const key = await importKey(config.currentKey);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encrypted = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: aad(binding.chatId, binding.ref), tagLength: 128 },
+      key,
+      new TextEncoder().encode(plaintext)
+    );
+    return {
+      ok: true,
+      sealed: { ciphertext: bytesToBase64(new Uint8Array(encrypted)), iv: bytesToBase64(iv), keyVersion: status.version },
+      reason: ""
+    };
+  } catch (error) {
+    return { ok: false, sealed: null, reason: `encryption failed: ${String(error).slice(0, 80)}` };
+  }
+}
+async function openInvite(sealed, binding, config = env()) {
+  const raw = sealed.keyVersion === (config.currentVersion ?? "1") ? config.currentKey : config.previousKeys?.[sealed.keyVersion];
+  if (!raw) return { ok: false, plaintext: "", reason: `key version ${sealed.keyVersion} is not available` };
+  try {
+    const key = await importKey(raw);
+    const decrypted = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: base64ToBytes(sealed.iv), additionalData: aad(binding.chatId, binding.ref), tagLength: 128 },
+      key,
+      base64ToBytes(sealed.ciphertext)
+    );
+    return { ok: true, plaintext: new TextDecoder().decode(decrypted), reason: "" };
+  } catch {
+    return { ok: false, plaintext: "", reason: "authentication failed" };
+  }
+}
+function makeInviteRef() {
+  const bytes = crypto.getRandomValues(new Uint8Array(9));
+  return `i${bytesToBase64(bytes).replace(/[^A-Za-z0-9]/g, "").slice(0, 12).toLowerCase()}`;
+}
+function mapInvite(row) {
+  return {
+    chatId: Number(row.chat_id ?? 0),
+    ref: String(row.ref ?? ""),
+    name: String(row.name ?? ""),
+    ciphertext: String(row.ciphertext ?? ""),
+    iv: String(row.iv ?? ""),
+    keyVersion: String(row.key_version ?? "1"),
+    createdBy: Number(row.created_by ?? 0),
+    createdAt: String(row.created_at ?? ""),
+    approvalPolicy: String(row.approval_policy ?? "manual"),
+    status: String(row.status ?? "ACTIVE") === "REVOKED" ? "REVOKED" : "ACTIVE"
+  };
+}
+async function storeInvite(client, input) {
+  if (!client) return { ok: false, ref: "", reason: "the invite store is unavailable" };
+  const ref = makeInviteRef();
+  const sealed = await sealInvite(input.link, { chatId: input.chatId, ref });
+  if (!sealed.ok || !sealed.sealed) return { ok: false, ref: "", reason: sealed.reason };
+  try {
+    await client.create({
+      chat_id: input.chatId,
+      ref,
+      name: input.name.slice(0, 60),
+      ciphertext: sealed.sealed.ciphertext,
+      iv: sealed.sealed.iv,
+      key_version: sealed.sealed.keyVersion,
+      created_by: input.createdBy,
+      created_at: (/* @__PURE__ */ new Date()).toISOString(),
+      approval_policy: input.approvalPolicy ?? "manual",
+      status: "ACTIVE"
+    });
+    return { ok: true, ref, reason: "" };
+  } catch {
+    return { ok: false, ref: "", reason: "the invite could not be stored" };
+  }
+}
+async function loadInvite(client, ref) {
+  if (!client) return null;
+  try {
+    const page = await client.filter({ ref }, { limit: 1 });
+    const row = (page.items ?? [])[0];
+    return row ? mapInvite(row) : null;
+  } catch {
+    return null;
+  }
+}
+async function revealInvite(client, ref, tenantChatId) {
+  const record2 = await loadInvite(client, ref);
+  if (!record2) return { ok: false, link: "", reason: "no such invite record" };
+  if (record2.chatId !== tenantChatId) return { ok: false, link: "", reason: "that invite belongs to another community" };
+  if (record2.status === "REVOKED") return { ok: false, link: "", reason: "that invite has been revoked" };
+  const opened = await openInvite(record2, { chatId: record2.chatId, ref: record2.ref });
+  return { ok: opened.ok, link: opened.plaintext, reason: opened.reason };
+}
+async function revokeInvite(client, ref, tenantChatId, actorId) {
+  if (!client) return { ok: false, reason: "the invite store is unavailable" };
+  const record2 = await loadInvite(client, ref);
+  if (!record2) return { ok: false, reason: "no such invite record" };
+  if (record2.chatId !== tenantChatId) return { ok: false, reason: "that invite belongs to another community" };
+  try {
+    const page = await client.filter({ ref }, { limit: 1 });
+    const id = String((page.items ?? [])[0]?.id ?? "");
+    if (!id) return { ok: false, reason: "no such invite record" };
+    await client.update(id, { status: "REVOKED", revoked_at: (/* @__PURE__ */ new Date()).toISOString(), revoked_by: actorId });
+    return { ok: true, reason: "" };
+  } catch {
+    return { ok: false, reason: "the invite could not be revoked" };
+  }
+}
+
 // src/commands/ping.ts
 var startedAt = Date.now();
 function registerPing(bot, deps) {
   bot.command("ping", async (ctx) => {
     const began = Date.now();
     const missing = missingConfig(deps.config);
-    await ctx.reply(
-      [
-        "pong",
-        `Round trip: ${Date.now() - began} ms`,
-        `Process uptime: ${Math.floor((Date.now() - startedAt) / 1e3)} s`,
-        `Runtime: ${deps.config.runtime}`,
-        `Build: ${deps.build.version} (phase ${deps.build.phase})`,
-        `Configuration: ${missing.length === 0 ? "complete" : `missing ${missing.join(", ")}`}`
-      ].join("\n")
-    );
+    const lines = [
+      "pong",
+      `Round trip: ${Date.now() - began} ms`,
+      `Process uptime: ${Math.floor((Date.now() - startedAt) / 1e3)} s`,
+      `Runtime: ${deps.config.runtime}`,
+      `Build: ${deps.build.version} (phase ${deps.build.phase})`,
+      `Configuration: ${missing.length === 0 ? "complete" : `missing ${missing.join(", ")}`}`
+    ];
+    if (ctx.from && deps.config.ownerIds.includes(ctx.from.id)) {
+      const status = keyStatus();
+      let detail = `encryption ${status.available ? `active (key v${status.version})` : `inactive (${status.reason})`}`;
+      let outcome = "skipped";
+      if (status.available) {
+        const sealed = await sealInvite("selftest", { chatId: ctx.chat?.id ?? 0, ref: "selftest" });
+        const opened = sealed.ok && sealed.sealed ? await openInvite(sealed.sealed, { chatId: ctx.chat?.id ?? 0, ref: "selftest" }) : { ok: false, plaintext: "", reason: sealed.reason };
+        const wrongTenant = sealed.ok && sealed.sealed ? await openInvite(sealed.sealed, { chatId: 1, ref: "selftest" }) : { ok: true, plaintext: "", reason: "" };
+        outcome = opened.ok && opened.plaintext === "selftest" && !wrongTenant.ok ? "passed" : "failed";
+        detail += ` \xB7 round trip ${outcome}`;
+      }
+      lines.push(`Invite encryption: ${detail}`);
+      await deps.systemEvents({
+        kind: "system",
+        actorId: ctx.from.id,
+        chatId: ctx.chat?.id ?? 0,
+        action: "invite_crypto_selftest",
+        outcome: outcome === "passed" ? "allowed" : "denied",
+        detail: detail.slice(0, 200)
+      }).catch(() => void 0);
+    }
+    await ctx.reply(lines.join("\n"));
   });
 }
 
@@ -9104,7 +9280,7 @@ function registerDnaCommands(bot, deps) {
     await ctx.reply("\u26D4 Only a Telegram administrator of this community can do that.").catch(() => void 0);
     return true;
   }
-  async function resolveTarget2(ctx, arg) {
+  async function resolveTarget3(ctx, arg) {
     if (isGroupType(ctx.chat?.type)) return ctx.chat.id;
     const trimmed = arg.trim();
     if (!/^-?\d+$/.test(trimmed)) return null;
@@ -9119,7 +9295,7 @@ function registerDnaCommands(bot, deps) {
     let action = sub.toLowerCase();
     let tail = restText;
     if (!isGroupType(ctx.chat?.type)) {
-      chatId = await resolveTarget2(ctx, sub);
+      chatId = await resolveTarget3(ctx, sub);
       if (chatId === null) {
         await ctx.reply(
           "Send /dna inside the community, or /dna <chat id> in private.\nActions: history, compare <a> <b>, restore <version>, export, import <json>"
@@ -10047,7 +10223,7 @@ function isAdminStatus3(status) {
   return value === "administrator" || value === "creator";
 }
 function registerTemplateCommands(bot, deps) {
-  async function resolveTarget2(ctx, raw) {
+  async function resolveTarget3(ctx, raw) {
     if (isGroupType(ctx.chat?.type)) return ctx.chat.id;
     const first = raw.trim().split(/\s+/)[0] ?? "";
     return /^-?\d+$/.test(first) ? Number(first) : null;
@@ -10069,7 +10245,7 @@ function registerTemplateCommands(bot, deps) {
   }
   bot.command("templates", async (ctx) => {
     if (await denyIfNotGroupStaff(deps, ctx, "/templates")) return;
-    const chatId = await resolveTarget2(ctx, (ctx.match ?? "").toString());
+    const chatId = await resolveTarget3(ctx, (ctx.match ?? "").toString());
     if (chatId === null) {
       await ctx.reply("Send /templates inside the community, or /templates <chat id> in private.");
       return;
@@ -12493,6 +12669,118 @@ function validateAgainstFacts(answer, facts) {
   return { ok: invented.length === 0, invented };
 }
 
+// src/modules/ai/targets.ts
+var THIS_WORDS = ["this group", "this channel", "ei group", "ei channel", "\u098F\u0987 \u0997\u09CD\u09B0\u09C1\u09AA", "\u0647\u0630\u0647 \u0627\u0644\u0645\u062C\u0645\u0648\u0639\u0629", "here", "ekhane"];
+async function loadDirectory2(deps) {
+  const groups = await deps.groups.listGroups(50).catch(() => []);
+  const channels = await deps.channels.list(50).catch(() => []);
+  return [
+    ...groups.map((group) => ({
+      chatId: Number(group.chatId),
+      title: String(group.title ?? ""),
+      kind: "group",
+      status: String(group.status ?? "ACTIVE"),
+      permissionsOk: group.permissionsOk !== false
+    })),
+    ...channels.map((channel) => ({
+      chatId: Number(channel.chatId),
+      title: String(channel.title ?? ""),
+      kind: "channel",
+      status: String(channel.status ?? "ACTIVE"),
+      permissionsOk: true
+    }))
+  ].filter((entry) => Number.isFinite(entry.chatId) && entry.chatId !== 0);
+}
+function matchScore(haystack, title) {
+  const needle = title.trim().toLowerCase();
+  if (needle.length < 3) return 0;
+  if (haystack.includes(needle)) return needle.length + 10;
+  const words = needle.split(/\s+/).filter((word) => word.length >= 3);
+  if (words.length === 0) return 0;
+  const hits = words.filter((word) => haystack.includes(word)).length;
+  if (hits === words.length) return words.join("").length;
+  return 0;
+}
+function isActive(status) {
+  return status.trim().toUpperCase() === "ACTIVE";
+}
+async function resolveTarget2(request) {
+  const directory = await loadDirectory2(request.deps);
+  if (directory.length === 0) {
+    return { status: "unresolved", reason: "no community is registered with this bot yet" };
+  }
+  const text = request.text.toLowerCase();
+  const claimed = Number(String(request.claimedId ?? "").trim());
+  const hasClaim = String(request.claimedId ?? "").trim() !== "" && Number.isFinite(claimed) && claimed !== 0;
+  if (hasClaim) {
+    const known = directory.find((entry) => entry.chatId === claimed);
+    if (!known) return { status: "unresolved", reason: "that id is not a community this bot administers" };
+    if (!isActive(known.status)) return { status: "unresolved", reason: `${known.title} is not active` };
+    if (!known.permissionsOk) return { status: "unresolved", reason: `the bot is missing permissions in ${known.title}` };
+    return { status: "resolved", target: known, how: "directory id" };
+  }
+  if (request.currentChatId && THIS_WORDS.some((word) => text.includes(word))) {
+    const here = directory.find((entry) => entry.chatId === request.currentChatId);
+    if (here) return { status: "resolved", target: here, how: "current chat" };
+  }
+  const scored = directory.map((entry) => ({ entry, score: matchScore(text, entry.title) })).filter((candidate) => candidate.score > 0);
+  if (scored.length === 0) {
+    return { status: "unresolved", reason: "I could not match that to a community this bot administers" };
+  }
+  const best = Math.max(...scored.map((candidate) => candidate.score));
+  const matched = scored.filter((candidate) => candidate.score === best).map((candidate) => candidate.entry);
+  const usable = matched.filter((entry) => isActive(entry.status) && entry.permissionsOk);
+  if (usable.length === 0) {
+    return { status: "unresolved", reason: `${matched[0].title} is not available for this action right now` };
+  }
+  if (usable.length > 1) {
+    const sameRole = request.role === "destination" ? usable.filter((entry) => entry.kind === "channel") : usable;
+    if (sameRole.length === 1) return { status: "resolved", target: sameRole[0], how: "unique role match" };
+    return {
+      status: "ambiguous",
+      candidates: sameRole.slice(0, 6),
+      reason: "more than one community matches that name"
+    };
+  }
+  return { status: "resolved", target: usable[0], how: "title match" };
+}
+async function revalidateTarget(deps, chatId, role) {
+  const directory = await loadDirectory2(deps);
+  const entry = directory.find((candidate) => candidate.chatId === chatId);
+  if (!entry) return { ok: false, target: null, reason: "that community is no longer registered with this bot" };
+  if (!isActive(entry.status)) return { ok: false, target: entry, reason: `${entry.title} is no longer active` };
+  if (!entry.permissionsOk) return { ok: false, target: entry, reason: `the bot no longer has the required permissions in ${entry.title}` };
+  if (role === "destination" && entry.kind !== "channel" && entry.kind !== "group") {
+    return { ok: false, target: entry, reason: "that destination is not a channel or group" };
+  }
+  return { ok: true, target: entry, reason: "" };
+}
+async function resolveRule(deps, input) {
+  const routes = await deps.forwardRoutes.all(100).catch(() => []);
+  const rules = routes.map((route) => ({
+    routeId: String(route.routeId),
+    name: String(route.name ?? ""),
+    enabled: Boolean(route.enabled),
+    sourceChatId: Number(route.sourceChatId),
+    destChatId: Number(route.destChatId)
+  }));
+  if (rules.length === 0) return { status: "unresolved", reason: "no forwarding rule exists yet" };
+  const claimed = String(input.claimedId ?? "").trim().toLowerCase();
+  if (claimed !== "") {
+    const exact = rules.find((rule) => rule.routeId.toLowerCase() === claimed);
+    if (!exact) return { status: "unresolved", reason: "that rule id does not exist" };
+    return { status: "resolved", rule: exact, how: "rule id" };
+  }
+  const text = input.text.toLowerCase();
+  const byId = rules.filter((rule) => rule.routeId.length >= 2 && new RegExp(`\\b${rule.routeId.toLowerCase()}\\b`).test(text));
+  if (byId.length === 1) return { status: "resolved", rule: byId[0], how: "rule id in text" };
+  const byName = rules.filter((rule) => rule.name.length >= 3 && text.includes(rule.name.toLowerCase()));
+  const candidates = byId.length > 1 ? byId : byName;
+  if (candidates.length === 0) return { status: "unresolved", reason: "I could not match that to a forwarding rule" };
+  if (candidates.length > 1) return { status: "ambiguous", candidates: candidates.slice(0, 6), reason: "more than one rule matches" };
+  return { status: "resolved", rule: candidates[0], how: "rule name" };
+}
+
 // src/modules/ai/proposals.ts
 var TTL_MS2 = 10 * 60 * 1e3;
 function nowIso() {
@@ -12553,12 +12841,34 @@ function asNumber(value) {
 }
 var PROPOSAL_CAPABILITIES = [
   {
+    id: "relay.pause",
+    engine: "RELAY",
+    label: "Pause a forwarding rule",
+    permission: "relay.manage",
+    risk: "write",
+    required: ["routeId"],
+    targets: [],
+    ruleFields: ["routeId"],
+    preview: (args) => [`rule: ${String(args.routeId)}`, "state after this action: DISABLED"],
+    execute: async (ctx, args) => {
+      const routeId = asText(args.routeId, 40);
+      if (routeId === "") return { ok: false, detail: "no rule was identified" };
+      const route = await ctx.deps.forwardRoutes.byRouteId(routeId).catch(() => null);
+      if (!route) return { ok: false, detail: "that rule no longer exists" };
+      if (!route.enabled) return { ok: true, detail: `rule ${routeId} was already disabled`, ref: routeId };
+      const patched = await ctx.deps.forwardRoutes.patch(routeId, { enabled: false }, ctx.userId);
+      if (!patched) return { ok: false, detail: "the rule could not be updated" };
+      return { ok: true, detail: `rule ${routeId} is now DISABLED`, ref: routeId };
+    }
+  },
+  {
     id: "relay.create_paused",
     engine: "RELAY",
     label: "Create a forwarding rule (starts paused)",
     permission: "relay.manage",
     risk: "write",
     required: ["sourceChatId", "destChatId", "name"],
+    targets: [{ field: "sourceChatId", role: "source" }, { field: "destChatId", role: "destination" }],
     preview: (args) => [
       `source: ${String(args.sourceChatId)}`,
       `destination: ${String(args.destChatId)}`,
@@ -12593,6 +12903,7 @@ var PROPOSAL_CAPABILITIES = [
     permission: "flow.manage",
     risk: "write",
     required: ["chatId", "name", "keyword"],
+    targets: [{ field: "chatId", role: "scope" }],
     preview: (args) => [
       `community: ${String(args.chatId)}`,
       `name: ${String(args.name)}`,
@@ -12627,6 +12938,7 @@ var PROPOSAL_CAPABILITIES = [
     permission: "studio.publish",
     risk: "write",
     required: ["destChatId", "body"],
+    targets: [{ field: "destChatId", role: "destination" }],
     preview: (args) => [
       `destination: ${String(args.destChatId)}`,
       `title: ${String(args.title ?? "(none)")}`,
@@ -12650,6 +12962,7 @@ var PROPOSAL_CAPABILITIES = [
     permission: "support.manage",
     risk: "write",
     required: ["subject", "body"],
+    targets: [],
     preview: (args) => [`subject: ${asText(args.subject, 120)}`, `body: ${asText(args.body, 200)}`],
     execute: async (ctx, args) => {
       const subject = asText(args.subject, 120);
@@ -12668,17 +12981,49 @@ function findCapability(id) {
 var PROPOSAL_IDS = PROPOSAL_CAPABILITIES.map((capability) => capability.id);
 async function createProposal(deps, input) {
   const capability = findCapability(input.capabilityId);
-  if (!capability) return { ok: false, proposal: null, reason: "that capability is not executable by the assistant" };
-  if (!input.client) return { ok: false, proposal: null, reason: "the proposal store is unavailable" };
-  for (const field of capability.required) {
-    const value = input.args[field];
-    if (value === void 0 || value === null || String(value).trim() === "") {
-      return { ok: false, proposal: null, reason: `the request is missing ${field}` };
-    }
-  }
+  if (!capability) return { ok: false, proposal: null, reason: "that capability is not executable by the assistant", candidates: [], ruleCandidates: [] };
+  if (!input.client) return { ok: false, proposal: null, reason: "the proposal store is unavailable", candidates: [], ruleCandidates: [] };
   const args = {};
   for (const field of capability.required) args[field] = input.args[field];
   if (input.args.title !== void 0) args.title = asText(input.args.title, 120);
+  for (const target2 of capability.targets) {
+    const resolved = await resolveTarget2({
+      deps,
+      text: input.text ?? "",
+      role: target2.role,
+      claimedId: input.args[target2.field],
+      currentChatId: input.chatId
+    });
+    if (resolved.status === "ambiguous") {
+      return {
+        ok: false,
+        proposal: null,
+        reason: resolved.reason,
+        candidates: resolved.candidates,
+        ruleCandidates: []
+      };
+    }
+    if (resolved.status === "unresolved") {
+      return { ok: false, proposal: null, reason: resolved.reason, candidates: [], ruleCandidates: [] };
+    }
+    args[target2.field] = resolved.target.chatId;
+  }
+  for (const field of capability.ruleFields ?? []) {
+    const resolvedRule = await resolveRule(deps, { text: input.text ?? "", claimedId: input.args[field] });
+    if (resolvedRule.status === "ambiguous") {
+      return { ok: false, proposal: null, reason: resolvedRule.reason, candidates: [], ruleCandidates: resolvedRule.candidates };
+    }
+    if (resolvedRule.status === "unresolved") {
+      return { ok: false, proposal: null, reason: resolvedRule.reason, candidates: [], ruleCandidates: [] };
+    }
+    args[field] = resolvedRule.rule.routeId;
+  }
+  for (const field of capability.required) {
+    const value = args[field];
+    if (value === void 0 || value === null || String(value).trim() === "" || field.endsWith("ChatId") && Number(value) === 0) {
+      return { ok: false, proposal: null, reason: `the request is missing ${field}`, candidates: [], ruleCandidates: [] };
+    }
+  }
   const createdAt = nowIso();
   const expiresAt = new Date(Date.now() + TTL_MS2).toISOString();
   const id = proposalId();
@@ -12699,10 +13044,63 @@ async function createProposal(deps, input) {
       expires_at: expiresAt,
       idempotency_key: `${capability.id}:${input.userId}:${hashArgs(args)}`
     });
-    return { ok: true, proposal: mapProposal(row), reason: "" };
+    return { ok: true, proposal: mapProposal(row), reason: "", candidates: [], ruleCandidates: [] };
   } catch {
-    return { ok: false, proposal: null, reason: "the proposal could not be stored" };
+    return { ok: false, proposal: null, reason: "the proposal could not be stored", candidates: [], ruleCandidates: [] };
   }
+}
+async function createPendingTarget(client, input) {
+  const capability = findCapability(input.capabilityId);
+  if (!client || !capability) return null;
+  const args = {};
+  for (const field of capability.required) args[field] = input.args[field];
+  if (input.args.title !== void 0) args.title = asText(input.args.title, 120);
+  const id = proposalId();
+  try {
+    const row = await client.create({
+      proposal_id: id,
+      user_id: input.userId,
+      chat_id: input.chatId,
+      conversation_id: input.conversationId,
+      capability_id: capability.id,
+      engine: capability.engine,
+      args_json: JSON.stringify(args),
+      args_hash: hashArgs(args),
+      risk: capability.risk,
+      state: "NEEDS_TARGET",
+      created_at: nowIso(),
+      expires_at: new Date(Date.now() + TTL_MS2).toISOString(),
+      idempotency_key: `${capability.id}:${input.userId}:${hashArgs(args)}`
+    });
+    return mapProposal(row);
+  } catch {
+    return null;
+  }
+}
+async function bindTarget(deps, client, input) {
+  if (!client) return { ok: false, proposal: null, reason: "the proposal store is unavailable" };
+  const proposal = await loadProposal(client, input.proposalId);
+  if (!proposal) return { ok: false, proposal: null, reason: "that proposal does not exist" };
+  if (proposal.userId !== input.userId) return { ok: false, proposal: null, reason: "this proposal belongs to another user" };
+  if (proposal.state !== "NEEDS_TARGET") return { ok: false, proposal: null, reason: `this proposal is ${proposal.state.toLowerCase()}` };
+  const capability = findCapability(proposal.capabilityId);
+  if (!capability) return { ok: false, proposal: null, reason: "that capability is no longer executable" };
+  const role = capability.targets[0]?.role ?? "scope";
+  const resolved = await resolveTarget2({ deps, text: "", role, claimedId: input.chatId, currentChatId: input.chatId });
+  if (resolved.status !== "resolved") {
+    return { ok: false, proposal: null, reason: resolved.status === "ambiguous" ? resolved.reason : resolved.reason };
+  }
+  const args = { ...proposal.args };
+  for (const target2 of capability.targets) args[target2.field] = resolved.target.chatId;
+  const updated = { ...proposal, args, argsHash: hashArgs(args), state: "PENDING" };
+  const saved = await patchProposal(client, proposal, {
+    args_json: JSON.stringify(args),
+    args_hash: updated.argsHash,
+    state: "PENDING",
+    target_chat_id: resolved.target.chatId,
+    note: `target bound to ${resolved.target.title}`
+  });
+  return saved ? { ok: true, proposal: updated, reason: "" } : { ok: false, proposal: null, reason: "the proposal could not be updated" };
 }
 async function loadProposal(client, id) {
   if (!client) return null;
@@ -12743,6 +13141,26 @@ async function confirmProposal(deps, input) {
   }
   const capability = findCapability(proposal.capabilityId);
   if (!capability) return { ok: false, state: "FAILED", detail: "that capability is no longer executable", journalRef: "" };
+  for (const field of capability.ruleFields ?? []) {
+    const routeId = String(proposal.args[field] ?? "");
+    const stillThere = await deps.forwardRoutes.byRouteId(routeId).catch(() => null);
+    if (!stillThere) {
+      await patchProposal(client, proposal, { state: "CANCELLED", note: `rule ${routeId} no longer exists` });
+      return { ok: false, state: "CANCELLED", detail: `rule ${routeId} no longer exists`, journalRef: "" };
+    }
+  }
+  for (const target2 of capability.targets) {
+    const chatId = Number(proposal.args[target2.field] ?? 0);
+    if (!Number.isFinite(chatId) || chatId === 0) {
+      await patchProposal(client, proposal, { state: "CANCELLED", note: `target ${target2.field} was never resolved` });
+      return { ok: false, state: "CANCELLED", detail: "the stored target is not valid, so nothing ran", journalRef: "" };
+    }
+    const stillValid = await revalidateTarget(deps, chatId, target2.role);
+    if (!stillValid.ok) {
+      await patchProposal(client, proposal, { state: "CANCELLED", note: stillValid.reason });
+      return { ok: false, state: "CANCELLED", detail: stillValid.reason, journalRef: "" };
+    }
+  }
   if (!input.can(capability.permission)) {
     await patchProposal(client, proposal, { state: "CANCELLED", note: `permission ${capability.permission} is no longer held` });
     return { ok: false, state: "CANCELLED", detail: `you no longer hold ${capability.permission}`, journalRef: "" };
@@ -13051,10 +13469,47 @@ Choose the single best matching action key from this list, or leave action empty
           chatId: ctx.chat?.id ?? null,
           conversationId,
           capabilityId,
-          args: proposedArgs
+          args: proposedArgs,
+          text: safePrompt
         });
         const capability = findCapability(capabilityId);
         const lines22 = ["\u{1F9E0} <b>NEXUS AI \u2014 action proposal</b>", ""];
+        if (!created.ok && created.candidates.length > 0) {
+          const pending = await createPendingTarget(deps.aiProposals, {
+            userId,
+            chatId: ctx.chat?.id ?? null,
+            conversationId,
+            capabilityId,
+            args: proposedArgs
+          });
+          lines22.push(`<i>${escapeHtml(created.reason)}</i>`);
+          lines22.push("", "Choose the community this should apply to:");
+          if (!pending) lines22.push("", "<i>The choice could not be stored, so nothing was prepared.</i>");
+          await recordTurn(deps, {
+            user_id: userId,
+            chat_id: ctx.chat?.id ?? 0,
+            conversation_id: conversationId,
+            role: "assistant",
+            content: `ambiguous target for ${capabilityId}`,
+            engine: `AI(${capabilityId})`,
+            mode,
+            provider: asked2.provider,
+            latency_ms: asked2.result.latencyMs,
+            outcome: "ambiguous_target"
+          });
+          await ctx.reply(lines22.join("\n"), {
+            parse_mode: "HTML",
+            reply_markup: pending ? {
+              inline_keyboard: [
+                ...created.candidates.map((candidate) => [
+                  { text: `${candidate.kind === "channel" ? "\u{1F4E2}" : "\u{1F465}"} ${candidate.title.slice(0, 40)}`, callback_data: `ai:tg:${pending.proposalId}:${candidate.chatId}` }
+                ]),
+                [{ text: "\u274C Cancel", callback_data: `ai:px:${pending.proposalId}` }]
+              ]
+            } : { inline_keyboard: [[{ text: "\u2B05\uFE0F Back", callback_data: "ai:home" }]] }
+          }).catch(() => void 0);
+          return;
+        }
         if (!created.ok || !created.proposal) {
           lines22.push(`<i>${escapeHtml(created.reason)}</i>`);
           lines22.push("", "<i>Nothing was executed. Send the request with the missing detail and I will prepare it again.</i>");
@@ -13309,6 +13764,33 @@ ${escapeHtml(result.errorKind)}${result.error ? ` \u2014 ${escapeHtml(result.err
     const profile = ctx.from ? await deps.users.get(ctx.from.id) : null;
     return parsePlatformRole(profile?.role);
   };
+  bot.callbackQuery(/^ai:tg:([a-z0-9]+):(-?\d+)$/, async (ctx) => {
+    if (!await gate(ctx)) return;
+    const proposalId2 = ctx.match[1] ?? "";
+    const chatId = Number(ctx.match[2] ?? 0);
+    const bound = await bindTarget(deps, deps.aiProposals, { proposalId: proposalId2, userId: ctx.from.id, chatId });
+    await ctx.answerCallbackQuery({ text: bound.ok ? "Target bound" : bound.reason }).catch(() => void 0);
+    if (!bound.ok || !bound.proposal) {
+      await ctx.editMessageText(`\u26D4 ${escapeHtml(bound.reason)}`, {
+        parse_mode: "HTML",
+        reply_markup: { inline_keyboard: [[{ text: "\u2B05\uFE0F Back", callback_data: "ai:home" }]] }
+      }).catch(() => void 0);
+      return;
+    }
+    const capability = findCapability(bound.proposal.capabilityId);
+    const lines = ["\u{1F9E0} <b>NEXUS AI \u2014 action proposal</b>", "", `Action: <b>${escapeHtml(capability?.label ?? bound.proposal.capabilityId)}</b>`];
+    for (const line of capability?.preview(bound.proposal.args) ?? []) lines.push(`\xB7 ${escapeHtml(line)}`);
+    lines.push("", "<b>Nothing has run yet.</b> Confirm to execute, or cancel.");
+    await ctx.editMessageText(lines.join("\n"), {
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "\u2705 Confirm", callback_data: `ai:pc:${bound.proposal.proposalId}` }, { text: "\u274C Cancel", callback_data: `ai:px:${bound.proposal.proposalId}` }],
+          [{ text: "\u{1F50D} Details", callback_data: `ai:pd:${bound.proposal.proposalId}` }]
+        ]
+      }
+    }).catch(() => void 0);
+  });
   bot.callbackQuery(/^ai:p([cxde]):([a-z0-9]+)$/, async (ctx) => {
     if (!await gate(ctx)) return;
     const action = ctx.match[1] ?? "";
@@ -13816,162 +14298,6 @@ Mode ${MODE_LABEL3[mode]} \u2014 <i>${escapeHtml(modeDescription(mode))}</i>
       { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "\u2699\uFE0F Security mode", callback_data: "g:m" }], [{ text: "\u{1F4DC} Incidents", callback_data: "g:i" }]] } }
     ).catch(() => void 0);
   });
-}
-
-// src/lib/invite-crypto.ts
-function env() {
-  const read = (name) => {
-    try {
-      const store = globalThis.Deno?.env;
-      return store?.get(name);
-    } catch {
-      return void 0;
-    }
-  };
-  const previousKeys = {};
-  for (let version = 1; version <= 5; version += 1) {
-    const value = read(`INVITE_ENCRYPTION_KEY_V${version}`);
-    if (value) previousKeys[String(version)] = value;
-  }
-  return { currentKey: read("INVITE_ENCRYPTION_KEY"), currentVersion: read("INVITE_ENCRYPTION_KEY_VERSION") ?? "1", previousKeys };
-}
-function base64ToBytes(value) {
-  const binary = atob(value.trim());
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return bytes;
-}
-function bytesToBase64(bytes) {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-function keyStatus(config = env()) {
-  if (!config.currentKey) {
-    return { available: false, version: "", reason: "INVITE_ENCRYPTION_KEY is not configured" };
-  }
-  try {
-    const bytes = base64ToBytes(config.currentKey);
-    if (bytes.length !== 32) return { available: false, version: "", reason: "the configured key is not 32 bytes" };
-  } catch {
-    return { available: false, version: "", reason: "the configured key is not valid base64" };
-  }
-  return { available: true, version: config.currentVersion ?? "1", reason: "" };
-}
-async function importKey(raw) {
-  return crypto.subtle.importKey("raw", base64ToBytes(raw), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
-}
-function aad(chatId, ref) {
-  return new TextEncoder().encode(`nexus-invite|${chatId}|${ref}`);
-}
-async function sealInvite(plaintext, binding, config = env()) {
-  const status = keyStatus(config);
-  if (!status.available) return { ok: false, sealed: null, reason: status.reason };
-  try {
-    const key = await importKey(config.currentKey);
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const encrypted = await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv, additionalData: aad(binding.chatId, binding.ref), tagLength: 128 },
-      key,
-      new TextEncoder().encode(plaintext)
-    );
-    return {
-      ok: true,
-      sealed: { ciphertext: bytesToBase64(new Uint8Array(encrypted)), iv: bytesToBase64(iv), keyVersion: status.version },
-      reason: ""
-    };
-  } catch (error) {
-    return { ok: false, sealed: null, reason: `encryption failed: ${String(error).slice(0, 80)}` };
-  }
-}
-async function openInvite(sealed, binding, config = env()) {
-  const raw = sealed.keyVersion === (config.currentVersion ?? "1") ? config.currentKey : config.previousKeys?.[sealed.keyVersion];
-  if (!raw) return { ok: false, plaintext: "", reason: `key version ${sealed.keyVersion} is not available` };
-  try {
-    const key = await importKey(raw);
-    const decrypted = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: base64ToBytes(sealed.iv), additionalData: aad(binding.chatId, binding.ref), tagLength: 128 },
-      key,
-      base64ToBytes(sealed.ciphertext)
-    );
-    return { ok: true, plaintext: new TextDecoder().decode(decrypted), reason: "" };
-  } catch {
-    return { ok: false, plaintext: "", reason: "authentication failed" };
-  }
-}
-function makeInviteRef() {
-  const bytes = crypto.getRandomValues(new Uint8Array(9));
-  return `i${bytesToBase64(bytes).replace(/[^A-Za-z0-9]/g, "").slice(0, 12).toLowerCase()}`;
-}
-function mapInvite(row) {
-  return {
-    chatId: Number(row.chat_id ?? 0),
-    ref: String(row.ref ?? ""),
-    name: String(row.name ?? ""),
-    ciphertext: String(row.ciphertext ?? ""),
-    iv: String(row.iv ?? ""),
-    keyVersion: String(row.key_version ?? "1"),
-    createdBy: Number(row.created_by ?? 0),
-    createdAt: String(row.created_at ?? ""),
-    approvalPolicy: String(row.approval_policy ?? "manual"),
-    status: String(row.status ?? "ACTIVE") === "REVOKED" ? "REVOKED" : "ACTIVE"
-  };
-}
-async function storeInvite(client, input) {
-  if (!client) return { ok: false, ref: "", reason: "the invite store is unavailable" };
-  const ref = makeInviteRef();
-  const sealed = await sealInvite(input.link, { chatId: input.chatId, ref });
-  if (!sealed.ok || !sealed.sealed) return { ok: false, ref: "", reason: sealed.reason };
-  try {
-    await client.create({
-      chat_id: input.chatId,
-      ref,
-      name: input.name.slice(0, 60),
-      ciphertext: sealed.sealed.ciphertext,
-      iv: sealed.sealed.iv,
-      key_version: sealed.sealed.keyVersion,
-      created_by: input.createdBy,
-      created_at: (/* @__PURE__ */ new Date()).toISOString(),
-      approval_policy: input.approvalPolicy ?? "manual",
-      status: "ACTIVE"
-    });
-    return { ok: true, ref, reason: "" };
-  } catch {
-    return { ok: false, ref: "", reason: "the invite could not be stored" };
-  }
-}
-async function loadInvite(client, ref) {
-  if (!client) return null;
-  try {
-    const page = await client.filter({ ref }, { limit: 1 });
-    const row = (page.items ?? [])[0];
-    return row ? mapInvite(row) : null;
-  } catch {
-    return null;
-  }
-}
-async function revealInvite(client, ref, tenantChatId) {
-  const record2 = await loadInvite(client, ref);
-  if (!record2) return { ok: false, link: "", reason: "no such invite record" };
-  if (record2.chatId !== tenantChatId) return { ok: false, link: "", reason: "that invite belongs to another community" };
-  if (record2.status === "REVOKED") return { ok: false, link: "", reason: "that invite has been revoked" };
-  const opened = await openInvite(record2, { chatId: record2.chatId, ref: record2.ref });
-  return { ok: opened.ok, link: opened.plaintext, reason: opened.reason };
-}
-async function revokeInvite(client, ref, tenantChatId, actorId) {
-  if (!client) return { ok: false, reason: "the invite store is unavailable" };
-  const record2 = await loadInvite(client, ref);
-  if (!record2) return { ok: false, reason: "no such invite record" };
-  if (record2.chatId !== tenantChatId) return { ok: false, reason: "that invite belongs to another community" };
-  try {
-    const page = await client.filter({ ref }, { limit: 1 });
-    const id = String((page.items ?? [])[0]?.id ?? "");
-    if (!id) return { ok: false, reason: "no such invite record" };
-    await client.update(id, { status: "REVOKED", revoked_at: (/* @__PURE__ */ new Date()).toISOString(), revoked_by: actorId });
-    return { ok: true, reason: "" };
-  } catch {
-    return { ok: false, reason: "the invite could not be revoked" };
-  }
 }
 
 // src/lib/gate.ts

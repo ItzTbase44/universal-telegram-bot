@@ -11,7 +11,7 @@ import { isGroupType } from "../lib/telegram";
 import { interpret, validateProposal, type AiMode } from "../modules/ai/intent";
 import { completeWithProvider, providerStatus, resolveProvider, sanitizeForModel } from "../modules/ai/provider";
 import { AI_TOOLS, findTool, retrieve, validateAgainstFacts } from "../modules/ai/tools";
-import { PROPOSAL_CAPABILITIES, cancelProposal, confirmProposal, createProposal, findCapability, loadProposal } from "../modules/ai/proposals";
+import { PROPOSAL_CAPABILITIES, bindTarget, cancelProposal, confirmProposal, createPendingTarget, createProposal, findCapability, loadProposal } from "../modules/ai/proposals";
 import { can, parsePlatformRole } from "../lib/rbac";
 
 const MODE_LABEL: Record<AiMode, string> = {
@@ -337,9 +337,49 @@ export function registerAiCommands(bot: Composer<Context>, deps: BotDeps): void 
           conversationId,
           capabilityId,
           args: proposedArgs,
+          text: safePrompt,
         });
         const capability = findCapability(capabilityId)!;
         const lines2 = ["🧠 <b>NEXUS AI — action proposal</b>", ""];
+        if (!created.ok && created.candidates.length > 0) {
+          // Several communities match: store the intent as NEEDS_TARGET and let the user pick.
+          const pending = await createPendingTarget(deps.aiProposals, {
+            userId,
+            chatId: ctx.chat?.id ?? null,
+            conversationId,
+            capabilityId,
+            args: proposedArgs,
+          });
+          lines2.push(`<i>${escapeHtml(created.reason)}</i>`);
+          lines2.push("", "Choose the community this should apply to:");
+          if (!pending) lines2.push("", "<i>The choice could not be stored, so nothing was prepared.</i>");
+          await recordTurn(deps, {
+            user_id: userId,
+            chat_id: ctx.chat?.id ?? 0,
+            conversation_id: conversationId,
+            role: "assistant",
+            content: `ambiguous target for ${capabilityId}`,
+            engine: `AI(${capabilityId})`,
+            mode,
+            provider: asked.provider,
+            latency_ms: asked.result.latencyMs,
+            outcome: "ambiguous_target",
+          });
+          await ctx.reply(lines2.join("\n"), {
+            parse_mode: "HTML",
+            reply_markup: pending
+              ? {
+                  inline_keyboard: [
+                    ...created.candidates.map((candidate) => [
+                      { text: `${candidate.kind === "channel" ? "📢" : "👥"} ${candidate.title.slice(0, 40)}`, callback_data: `ai:tg:${pending.proposalId}:${candidate.chatId}` },
+                    ]),
+                    [{ text: "❌ Cancel", callback_data: `ai:px:${pending.proposalId}` }],
+                  ],
+                }
+              : { inline_keyboard: [[{ text: "⬅️ Back", callback_data: "ai:home" }]] },
+          }).catch(() => undefined);
+          return;
+        }
         if (!created.ok || !created.proposal) {
           lines2.push(`<i>${escapeHtml(created.reason)}</i>`);
           lines2.push("", "<i>Nothing was executed. Send the request with the missing detail and I will prepare it again.</i>");
@@ -596,6 +636,33 @@ export function registerAiCommands(bot: Composer<Context>, deps: BotDeps): void 
     const profile = ctx.from ? await deps.users.get(ctx.from.id) : null;
     return parsePlatformRole(profile?.role);
   };
+
+  bot.callbackQuery(/^ai:tg:([a-z0-9]+):(-?\d+)$/, async (ctx) => {
+    if (!(await gate(ctx))) return;
+    const proposalId = ctx.match[1] ?? "";
+    const chatId = Number(ctx.match[2] ?? 0);
+    const bound = await bindTarget(deps, deps.aiProposals, { proposalId, userId: ctx.from.id, chatId });
+    await ctx.answerCallbackQuery({ text: bound.ok ? "Target bound" : bound.reason }).catch(() => undefined);
+    if (!bound.ok || !bound.proposal) {
+      await ctx.editMessageText(`⛔ ${escapeHtml(bound.reason)}`, {
+        parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "⬅️ Back", callback_data: "ai:home" }]] },
+      }).catch(() => undefined);
+      return;
+    }
+    const capability = findCapability(bound.proposal.capabilityId);
+    const lines = ["🧠 <b>NEXUS AI — action proposal</b>", "", `Action: <b>${escapeHtml(capability?.label ?? bound.proposal.capabilityId)}</b>`];
+    for (const line of capability?.preview(bound.proposal.args) ?? []) lines.push(`· ${escapeHtml(line)}`);
+    lines.push("", "<b>Nothing has run yet.</b> Confirm to execute, or cancel.");
+    await ctx.editMessageText(lines.join("\n"), {
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "✅ Confirm", callback_data: `ai:pc:${bound.proposal.proposalId}` }, { text: "❌ Cancel", callback_data: `ai:px:${bound.proposal.proposalId}` }],
+          [{ text: "🔍 Details", callback_data: `ai:pd:${bound.proposal.proposalId}` }],
+        ],
+      },
+    }).catch(() => undefined);
+  });
 
   bot.callbackQuery(/^ai:p([cxde]):([a-z0-9]+)$/, async (ctx) => {
     if (!(await gate(ctx))) return;
